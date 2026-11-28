@@ -1,0 +1,81 @@
+import express from "express";
+import helmet from "helmet";
+import cors from "cors";
+import cookieParser from "cookie-parser";
+import { rateLimit } from "express-rate-limit";
+import path from "node:path";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import { config, requireSecrets } from "./config/env.js";
+import { sequelize } from "./models/index.js";
+import { originGuard } from "./middleware/auth.js";
+import { errorHandler } from "./middleware/errors.js";
+import { authRouter } from "./routes/auth.js";
+import { adminRouter } from "./routes/admin.js";
+import { monitoringRouter } from "./routes/monitoring.js";
+import { ingest } from "./services/ingestion.js";
+requireSecrets();
+export const app = express();
+app.disable("x-powered-by");
+if (process.env.TRUST_PROXY === "1") app.set("trust proxy", 1);
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", "data:"],
+        connectSrc: ["'self'"],
+        fontSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        upgradeInsecureRequests: config.production ? [] : null,
+      },
+    },
+  }),
+);
+app.use(cors({ origin: config.origins, credentials: true }));
+app.use(express.json({ limit: "32kb" }), cookieParser(), originGuard);
+app.get("/api/health", async (req, res) => {
+  await sequelize.authenticate();
+  res.json({ status: "ok", database: "postgresql" });
+});
+app.get("/api/config", (req, res) =>
+  res.json({
+    demo: config.demo,
+    timezone: "Asia/Kolkata",
+    currency: "INR",
+    refresh_seconds: 30,
+  }),
+);
+app.use("/api/auth", authRouter);
+app.post(
+  "/api/controller/energy-update",
+  rateLimit({
+    windowMs: 60000,
+    limit: 600,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    message: { message: "Controller request rate exceeded." },
+  }),
+  async (req, res) => {
+    const result = await ingest(req.body, req.get("x-api-key"));
+    res.status(result.duplicate ? 200 : 201).json(result);
+  },
+);
+app.use("/api/admin", adminRouter);
+app.use("/api", monitoringRouter);
+app.use("/api", (req, res) =>
+  res.status(404).json({ message: "API endpoint not found." }),
+);
+const dist = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../frontend/dist",
+);
+if (fs.existsSync(path.join(dist, "index.html"))) {
+  app.use(express.static(dist));
+  app.get("/{*path}", (req, res) =>
+    res.sendFile(path.join(dist, "index.html")),
+  );
+}
+app.use(errorHandler);

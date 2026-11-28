@@ -1,0 +1,481 @@
+import { useState, useEffect } from "react";
+import { useParams, Link } from "react-router-dom";
+import {
+  Layers3,
+  Lightbulb,
+  Zap,
+  Search,
+  Download,
+  RefreshCw,
+  Radio,
+  Clock3,
+  ChevronDown,
+} from "lucide-react";
+import toast from "react-hot-toast";
+import { useApp, useQuery } from "../context";
+import { number, currency, stamp } from "../api";
+import {
+  QueryState,
+  PageHeading,
+  Button,
+  Filters,
+  RateBar,
+  Metrics,
+  SectionHeading,
+  Empty,
+  Breadcrumbs,
+  Status,
+  Pagination,
+  Modal,
+} from "../components/UI";
+export function LocationPage() {
+  const { id } = useParams(),
+    { range } = useApp();
+  const detail = useQuery(`/locations/${id}`, range, { poll: true }),
+    divisions = useQuery(`/locations/${id}/divisions`, range, { poll: true });
+  const [search, setSearch] = useState("");
+  const data = detail.data;
+  return (
+    <>
+      <Breadcrumbs items={[{ name: data?.location_name || "Location" }]} />
+      <PageHeading
+        title={data?.location_name || "Location"}
+        subtitle={
+          data?.description || "Lighting divisions across this location"
+        }
+      />
+      <Filters />
+      <QueryState
+        query={{
+          loading: detail.loading || divisions.loading,
+          error: detail.error || divisions.error,
+        }}
+      >
+        {data && (
+          <>
+            <RateBar rate={data.summary.rate} />
+            <Metrics summary={data.summary} />
+            <SectionHeading
+              title="Divisions"
+              subtitle="Choose a division to explore its lighting network."
+            >
+              <div className="search-box">
+                <Search size={16} />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search divisions…"
+                  aria-label="Search divisions"
+                />
+              </div>
+            </SectionHeading>
+            <div className="division-grid">
+              {divisions.data?.data
+                .filter((d) =>
+                  d.name.toLowerCase().includes(search.toLowerCase()),
+                )
+                .map((d) => (
+                  <Link
+                    to={`/divisions/${d.id}`}
+                    className="division-card"
+                    key={d.id}
+                  >
+                    <div className="division-card-head">
+                      <span className="division-icon">
+                        <Layers3 size={21} />
+                      </span>
+                      <span className="quiet-label">
+                        {number(d.total_bulbs)} bulbs
+                      </span>
+                    </div>
+                    <h3>{d.name}</h3>
+                    <div className="division-status">
+                      <span>
+                        <i className="green-dot" />
+                        {d.bulbs_on} on
+                      </span>
+                      <span>
+                        <i className="gray-dot" />
+                        {d.bulbs_off} off
+                      </span>
+                    </div>
+                    <div className="card-measures">
+                      <div>
+                        <span>Consumption</span>
+                        <strong>
+                          {number(d.units_consumed, 2)} <small>kWh</small>
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Cost</span>
+                        <strong>{currency(d.total_cost)}</strong>
+                      </div>
+                    </div>
+                    <span className="card-open">View wattage categories</span>
+                  </Link>
+                ))}
+            </div>
+            {!divisions.data?.data.some((d) =>
+              d.name.toLowerCase().includes(search.toLowerCase()),
+            ) && <Empty title="No divisions found" />}
+          </>
+        )}
+      </QueryState>
+    </>
+  );
+}
+export function DivisionPage() {
+  const { id } = useParams(),
+    { range } = useApp();
+  const detail = useQuery(`/divisions/${id}`, range, { poll: true }),
+    wattages = useQuery(`/divisions/${id}/wattages`, range, { poll: true });
+  const data = detail.data;
+  return (
+    <>
+      <Breadcrumbs
+        items={[
+          {
+            name: data?.location?.location_name || "Location",
+            href: data ? `/locations/${data.location_id}` : undefined,
+          },
+          { name: data?.division_name || "Division" },
+        ]}
+      />
+      <PageHeading
+        title={data?.division_name || "Division"}
+        subtitle="Explore measured energy consumption by bulb wattage."
+      />
+      <Filters />
+      <QueryState
+        query={{
+          loading: detail.loading || wattages.loading,
+          error: detail.error || wattages.error,
+        }}
+      >
+        {data && (
+          <>
+            <RateBar rate={data.summary.rate} />
+            <Metrics summary={data.summary} />
+            <SectionHeading
+              title="Wattage categories"
+              subtitle="Select a category to inspect individual bulbs."
+            />
+            <div className="wattage-grid">
+              {wattages.data?.data.map((w) => (
+                <Link
+                  to={`/divisions/${id}/bulbs/${w.wattage}`}
+                  className="wattage-card"
+                  key={w.wattage}
+                >
+                  <div className="wattage-top">
+                    <span className="wattage-icon">
+                      <Lightbulb size={24} />
+                    </span>
+                    <span>{w.total_bulbs} bulbs</span>
+                  </div>
+                  <h3>
+                    {w.wattage}
+                    <small>W</small>
+                  </h3>
+                  <div className="wattage-distribution">
+                    <span
+                      style={{
+                        width: `${w.total_bulbs ? (w.bulbs_on / w.total_bulbs) * 100 : 0}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="division-status">
+                    <span>
+                      <i className="green-dot" />
+                      {w.bulbs_on} on
+                    </span>
+                    <span>
+                      <i className="gray-dot" />
+                      {w.bulbs_off} off
+                    </span>
+                  </div>
+                  <div className="wattage-energy">
+                    <span>
+                      Consumption
+                      <strong>
+                        {number(w.units_consumed, 2)} <small>kWh</small>
+                      </strong>
+                    </span>
+                    <span>
+                      Electricity cost<strong>{currency(w.total_cost)}</strong>
+                    </span>
+                  </div>
+                  <span className="card-open">Monitor bulbs</span>
+                </Link>
+              ))}
+            </div>
+            {!wattages.data?.data.length && (
+              <Empty title="No bulbs in this division" />
+            )}
+          </>
+        )}
+      </QueryState>
+    </>
+  );
+}
+function BulbDetail({ bulb, onClose }) {
+  const { range } = useApp();
+  const [page, setPage] = useState(1);
+  const energy = useQuery(`/bulbs/${bulb.id}/energy`, {
+      ...range,
+      page,
+      limit: 8,
+    }),
+    status = useQuery(`/bulbs/${bulb.id}/status`);
+  return (
+    <Modal title={`${bulb.bulb_code} · Reading history`} onClose={onClose} wide>
+      <p className="modal-description">
+        {bulb.bulb_name} · {bulb.wattage}W ·{" "}
+        {bulb.controller_id || "No controller assigned"}
+      </p>
+      <QueryState query={status}>
+        {status.data?.latest && (
+          <div className="reading-summary">
+            <Status value={status.data.latest.status} />
+            <span>
+              Lifetime measured:{" "}
+              <strong>
+                {number(status.data.latest.units_consumed, 3)} kWh
+              </strong>
+            </span>
+            <span>
+              Lifetime cost at current rate:{" "}
+              <strong>{currency(status.data.latest.total_cost)}</strong>
+            </span>
+          </div>
+        )}
+      </QueryState>
+      <QueryState query={energy}>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Reported at</th>
+                <th>Meter value</th>
+                <th>Increment</th>
+                <th>Cost</th>
+              </tr>
+            </thead>
+            <tbody>
+              {energy.data?.data.map((r) => (
+                <tr key={r.id}>
+                  <td>{stamp(r.reading_timestamp)}</td>
+                  <td>
+                    {number(r.raw_value, 3)} kWh{" "}
+                    <span className="quiet-label">
+                      {r.reading_type.toLowerCase()}
+                    </span>
+                  </td>
+                  <td>{number(r.energy_consumed, 3)} kWh</td>
+                  <td>{currency(r.total_cost)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {!energy.data?.data.length && (
+          <Empty title="No readings in this period" />
+        )}
+        <Pagination meta={energy.data?.pagination} onPage={setPage} />
+      </QueryState>
+      <p className="helper">
+        The first cumulative reading is a baseline and adds 0 kWh. Costs use the
+        current rate.
+      </p>
+    </Modal>
+  );
+}
+export function BulbsPage() {
+  const { id, wattage } = useParams(),
+    { range, refresh } = useApp();
+  const [page, setPage] = useState(1),
+    [search, setSearch] = useState(""),
+    [debounced, setDebounced] = useState(""),
+    [status, setStatus] = useState(""),
+    [selected, setSelected] = useState(null);
+  useEffect(() => {
+    const timeout = setTimeout(() => {
+      setDebounced(search);
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timeout);
+  }, [search]);
+  useEffect(() => setPage(1), [range, status, id, wattage]);
+  const division = useQuery(`/divisions/${id}`, range),
+    query = useQuery(
+      `/divisions/${id}/bulbs/${wattage}`,
+      { ...range, search: debounced, status, page, limit: 15 },
+      { poll: true },
+    );
+  const data = division.data;
+  function exportPage() {
+    const escape = (s) => `"${String(s ?? "").replaceAll('"', '""')}"`;
+    const rows = [
+      [
+        "Bulb ID",
+        "Name",
+        "Wattage",
+        "Status",
+        "kWh",
+        "Cost INR",
+        "Last updated",
+      ],
+      ...query.data.data.map((b) => [
+        b.bulb_code,
+        b.bulb_name,
+        b.wattage,
+        b.status,
+        b.units_consumed,
+        b.total_cost,
+        b.last_updated,
+      ]),
+    ];
+    const url = URL.createObjectURL(
+      new Blob(
+        ["\uFEFF" + rows.map((row) => row.map(escape).join(",")).join("\r\n")],
+        { type: "text/csv;charset=utf-8;" },
+      ),
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `lumen-grid-${wattage}W-page-${page}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success("Current page exported");
+  }
+  return (
+    <>
+      <Breadcrumbs
+        items={[
+          {
+            name: data?.location?.location_name || "Location",
+            href: data ? `/locations/${data.location_id}` : undefined,
+          },
+          { name: data?.division_name || "Division", href: `/divisions/${id}` },
+          { name: `${wattage}W bulbs` },
+        ]}
+      />
+      <PageHeading
+        title={`${wattage}W bulb monitoring`}
+        subtitle={`${data?.division_name || "Lighting division"} · Individual light points and measured energy`}
+      >
+        <Button variant="secondary" onClick={refresh}>
+          <RefreshCw size={15} />
+          Refresh
+        </Button>
+      </PageHeading>
+      <Filters />
+      <QueryState query={{ loading: division.loading, error: division.error }}>
+        {data && <RateBar rate={data.summary.rate} />}
+      </QueryState>
+      <section className="panel bulbs-panel">
+        <div className="table-toolbar">
+          <div>
+            <h2>Individual bulbs</h2>
+            <p>Latest controller status · Read-only</p>
+          </div>
+          <div className="table-actions">
+            <div className="search-box">
+              <Search size={16} />
+              <input
+                aria-label="Search bulbs"
+                placeholder="Search ID or name…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <div className="select-wrap">
+              <select
+                aria-label="Filter bulb status"
+                value={status}
+                onChange={(e) => setStatus(e.target.value)}
+              >
+                <option value="">All statuses</option>
+                <option value="ON">On</option>
+                <option value="OFF">Off</option>
+                <option value="UNKNOWN">Unknown</option>
+              </select>
+              <ChevronDown size={14} />
+            </div>
+            <Button
+              variant="secondary"
+              disabled={!query.data?.data.length || query.loading}
+              onClick={exportPage}
+            >
+              <Download size={15} />
+              Export page
+            </Button>
+          </div>
+        </div>
+        <QueryState query={query}>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Bulb ID</th>
+                  <th>Bulb name</th>
+                  <th>Wattage</th>
+                  <th>Current status</th>
+                  <th>Units consumed</th>
+                  <th>Electricity cost</th>
+                  <th>Last reported</th>
+                </tr>
+              </thead>
+              <tbody>
+                {query.data?.data.map((b) => (
+                  <tr key={b.id}>
+                    <td>
+                      <button
+                        className="bulb-id"
+                        onClick={() => setSelected(b)}
+                      >
+                        <Lightbulb size={15} />
+                        {b.bulb_code}
+                      </button>
+                    </td>
+                    <td>{b.bulb_name}</td>
+                    <td>
+                      <span className="wattage-pill">{b.wattage}W</span>
+                    </td>
+                    <td>
+                      <Status value={b.status} />
+                    </td>
+                    <td className="numeric">
+                      {number(b.units_consumed, 3)} <small>kWh</small>
+                    </td>
+                    <td className="numeric">{currency(b.total_cost)}</td>
+                    <td className="timestamp">
+                      {stamp(b.last_updated)}
+                      {b.last_updated &&
+                        Date.now() - new Date(b.last_updated).getTime() >
+                          300000 && (
+                          <span className="stale-label">No recent report</span>
+                        )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {query.data && !query.data.data.length && (
+            <Empty title="No matching bulbs" />
+          )}
+          <Pagination meta={query.data?.pagination} onPage={setPage} />
+        </QueryState>
+      </section>
+      <div className="monitoring-note">
+        <Radio size={15} />
+        Status refreshes every 30 seconds. Consumption and costs reflect the
+        selected dates.
+      </div>
+      {selected && (
+        <BulbDetail bulb={selected} onClose={() => setSelected(null)} />
+      )}
+    </>
+  );
+}

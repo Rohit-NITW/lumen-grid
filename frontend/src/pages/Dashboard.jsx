@@ -1,0 +1,179 @@
+import { Link } from "react-router-dom";
+import { useState } from "react";
+import {
+  Building2,
+  MapPin,
+  Layers3,
+  Lightbulb,
+  Search,
+  RefreshCw,
+  Zap,
+  Radio,
+} from "lucide-react";
+import { useApp, useQuery } from "../context";
+import { number, currency, stamp } from "../api";
+import {
+  QueryState,
+  PageHeading,
+  Button,
+  Filters,
+  RateBar,
+  Metrics,
+  SectionHeading,
+  Empty,
+} from "../components/UI";
+import { TrendChart, StatusChart } from "../components/Charts";
+export function LocationCards({ locations = [] }) {
+  if (!locations.length)
+    return (
+      <Empty
+        title="No locations found"
+        text="Locations will appear when they are added to your database."
+      />
+    );
+  return (
+    <div className="location-grid">
+      {locations.map((location, i) => (
+        <Link
+          to={`/locations/${location.id}`}
+          key={location.id}
+          className="location-card"
+        >
+          <div className="location-card-top">
+            <div className={`location-icon location-${i % 4}`}>
+              <Building2 size={23} />
+            </div>
+            <span className="location-type">
+              {number(location.total_divisions)} divisions
+            </span>
+          </div>
+          <h3>{location.name}</h3>
+          <p>{location.description}</p>
+          <div className="location-bulbs">
+            <Lightbulb size={15} />
+            <span>{number(location.total_bulbs)} light points</span>
+            <span className="location-on">
+              <i />
+              {number(location.bulbs_on)} on
+            </span>
+          </div>
+          <div className="location-card-bottom">
+            <div>
+              <span>Consumption</span>
+              <strong>
+                {number(location.units_consumed, 2)}
+                <small> kWh</small>
+              </strong>
+            </div>
+            <div>
+              <span>Electricity cost</span>
+              <strong>{currency(location.total_cost)}</strong>
+            </div>
+          </div>
+          <span className="card-open">View divisions</span>
+        </Link>
+      ))}
+    </div>
+  );
+}
+export default function Dashboard({ locationsOnly = false }) {
+  const { range, refresh } = useApp(),
+    [search, setSearch] = useState("");
+  const query = useQuery("/analytics/consumption", range, { poll: true });
+  return (
+    <>
+      <PageHeading
+        eyebrow="LIGHTING OPERATIONS"
+        title={locationsOnly ? "Your locations" : "Overview"}
+        subtitle={
+          locationsOnly
+            ? "Explore every site in your lighting network."
+            : "A clear view of your lighting network, all in one place."
+        }
+      >
+        <Button variant="secondary" onClick={refresh}>
+          <RefreshCw size={15} />
+          Refresh
+        </Button>
+      </PageHeading>
+      <Filters />
+      <QueryState query={query}>
+        {query.data && (
+          <>
+            <RateBar rate={query.data.rate} />
+            {!locationsOnly && (
+              <>
+                <Metrics summary={query.data.summary} />
+                <div className="dashboard-charts">
+                  <section className="panel trend-panel">
+                    <div className="panel-heading">
+                      <div>
+                        <h2>Energy consumption</h2>
+                        <p>Daily measured consumption across all locations</p>
+                      </div>
+                      <span className="legend-tag">
+                        <i />
+                        Energy · kWh
+                      </span>
+                    </div>
+                    <TrendChart data={query.data.daily} />
+                    <div className="chart-footer">
+                      <span>
+                        <span className="neutral-dot" />
+                        Selected period
+                      </span>
+                      <strong>
+                        {number(query.data.summary.units_consumed, 2)} kWh
+                      </strong>
+                    </div>
+                  </section>
+                  <section className="panel distribution-panel">
+                    <div className="panel-heading">
+                      <div>
+                        <h2>Lighting status</h2>
+                        <p>Latest reported bulb states</p>
+                      </div>
+                      <Radio size={18} />
+                    </div>
+                    <StatusChart summary={query.data.summary} />
+                    <div className="status-total">
+                      {number(query.data.summary.total_bulbs)} total light
+                      points
+                    </div>
+                  </section>
+                </div>
+              </>
+            )}
+            <SectionHeading
+              title={locationsOnly ? "All locations" : "Your locations"}
+              subtitle={`${query.data.locations.length} locations connected to your workspace`}
+            >
+              <div className="search-box">
+                <Search size={16} />
+                <input
+                  aria-label="Search locations"
+                  placeholder="Search locations…"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
+            </SectionHeading>
+            <LocationCards
+              locations={query.data.locations.filter((l) =>
+                l.name.toLowerCase().includes(search.toLowerCase()),
+              )}
+            />
+            <div className="monitoring-note">
+              <Radio size={15} />
+              <span>
+                Refreshes every 30 seconds · Last controller report:{" "}
+                {stamp(query.data.summary.last_updated)}
+              </span>
+              <span>Read-only monitoring</span>
+            </div>
+          </>
+        )}
+      </QueryState>
+    </>
+  );
+}

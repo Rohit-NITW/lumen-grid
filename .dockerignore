@@ -1,0 +1,9 @@
+node_modules
+.env
+.env.*
+.data
+.git
+.openai
+frontend/dist
+*.zip
+*.log

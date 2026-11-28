@@ -1,0 +1,153 @@
+import { useState } from "react";
+import { ChartNoAxesCombined, ChevronDown } from "lucide-react";
+import { useApp, useQuery } from "../context";
+import {
+  QueryState,
+  PageHeading,
+  Filters,
+  RateBar,
+  Metrics,
+} from "../components/UI";
+import { TrendChart, StatusChart, ConsumptionBar } from "../components/Charts";
+export default function Analytics() {
+  const { range } = useApp(),
+    [location, setLocation] = useState(""),
+    [division, setDivision] = useState("");
+  const query = useQuery(
+    "/analytics/consumption",
+    { ...range, location_id: location, division_id: division },
+    { poll: true },
+  );
+  const sites = useQuery("/locations", range),
+    divisions = useQuery(
+      location ? `/locations/${location}/divisions` : null,
+      range,
+    );
+  return (
+    <>
+      <PageHeading
+        eyebrow="MEASURE. UNDERSTAND. OPTIMIZE."
+        title="Energy analytics"
+        subtitle="Turn measured consumption into a clearer picture of your network."
+      >
+        <span className="analysis-badge">
+          <ChartNoAxesCombined size={17} />
+          Consumption insights
+        </span>
+      </PageHeading>
+      <Filters />
+      <div className="analytics-filters">
+        <div className="select-wrap">
+          <select
+            aria-label="Filter analytics by location"
+            value={location}
+            onChange={(e) => {
+              setLocation(e.target.value);
+              setDivision("");
+            }}
+          >
+            <option value="">All locations</option>
+            {sites.data?.data.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={14} />
+        </div>
+        <div className="select-wrap">
+          <select
+            aria-label="Filter analytics by division"
+            value={division}
+            onChange={(e) => setDivision(e.target.value)}
+            disabled={!location}
+          >
+            <option value="">All divisions</option>
+            {divisions.data?.data.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={14} />
+        </div>
+        <span>Dates use IST · Costs use the current tariff</span>
+      </div>
+      <QueryState query={query}>
+        {query.data && (
+          <>
+            <RateBar rate={query.data.rate} />
+            <Metrics summary={query.data.summary} />
+            <div className="analytics-grid">
+              <section className="panel">
+                <div className="panel-heading">
+                  <div>
+                    <h2>Daily energy consumption</h2>
+                    <p>Measured kWh over the selected period</p>
+                  </div>
+                  <span className="chart-unit">kWh</span>
+                </div>
+                <TrendChart data={query.data.daily} />
+              </section>
+              <section className="panel">
+                <div className="panel-heading">
+                  <div>
+                    <h2>Daily electricity cost</h2>
+                    <p>Daily consumption × current unit cost</p>
+                  </div>
+                  <span className="chart-unit">INR</span>
+                </div>
+                <TrendChart data={query.data.daily} cost />
+              </section>
+              <section className="panel">
+                <div className="panel-heading">
+                  <div>
+                    <h2>Consumption by location</h2>
+                    <p>Comparison across all locations</p>
+                  </div>
+                </div>
+                <ConsumptionBar data={query.data.locations} />
+              </section>
+              <section className="panel">
+                <div className="panel-heading">
+                  <div>
+                    <h2>Consumption by division</h2>
+                    <p>
+                      {location
+                        ? "Divisions in the selected location"
+                        : "Top 7 divisions by consumption"}
+                    </p>
+                  </div>
+                </div>
+                <ConsumptionBar
+                  data={[...query.data.divisions]
+                    .sort((a, b) => b.units_consumed - a.units_consumed)
+                    .slice(0, 7)}
+                  horizontal
+                />
+              </section>
+              <section className="panel">
+                <div className="panel-heading">
+                  <div>
+                    <h2>Consumption by wattage</h2>
+                    <p>Measured energy across wattage categories</p>
+                  </div>
+                </div>
+                <ConsumptionBar data={query.data.wattages} />
+              </section>
+              <section className="panel">
+                <div className="panel-heading">
+                  <div>
+                    <h2>On vs off distribution</h2>
+                    <p>Current states in the selected scope</p>
+                  </div>
+                </div>
+                <StatusChart summary={query.data.summary} />
+              </section>
+            </div>
+          </>
+        )}
+      </QueryState>
+    </>
+  );
+}
