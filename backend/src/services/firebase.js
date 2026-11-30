@@ -10,11 +10,23 @@ function measurement(value) {
 }
 
 // Firmware appends one object per push key and timestamps it in Unix milliseconds.
-export function normalizeReading(record, deviceId) {
+export function normalizeReading(record, deviceId, key = "") {
   if (!record || record.deviceId !== deviceId) return null;
-  const ms = measurement(record.timestamp);
+  const match = /^(s19c-[0-9a-f]{8})-(\d+)$/i.exec(key);
+  const structured = /^s19c-/i.test(key) || "eventSequence" in record || "eventTimestamp" in record;
+  const knownTime = record.eventTimeKnown === true && Number.isSafeInteger(record.eventTimestamp)
+    && record.eventTimestamp > 0 && record.eventTimestamp < 253402300800000;
+  const ms = structured && knownTime ? record.eventTimestamp : measurement(record.timestamp);
   const date = ms === null ? null : new Date(ms);
   return {
+    ...(structured && { event: {
+      session: match?.[1].toLowerCase() ?? null,
+      sequence: match && Number.isSafeInteger(record.eventSequence) &&
+        record.eventSequence > 0 && record.eventSequence === Number(match[2]) ? record.eventSequence : null,
+      uptime: Number.isSafeInteger(record.sampleUptimeMs) ? measurement(record.sampleUptimeMs) : null,
+      previous: record.previousStatus,
+      knownTime,
+    } }),
     status: ["ON", "OFF"].includes(record.status) ? record.status : null,
     amps: measurement(record.current),
     recorded_at:
@@ -70,31 +82,17 @@ export function firebaseReader() {
 }
 
 export async function syncBulb(bulb, read) {
-  const { id, bulb_code: code, cursor_key: cursor } = bulb;
-  const tail = await read(code, { orderBy: "$key", limitToLast: 1 });
-  let latest = null,
-    nextCursor = cursor;
+  const { id, bulb_code: code } = bulb;
+  // Session prefixes and decimal sequences do not sort by event or upload time.
+  // Read the complete device snapshot so delayed events and legacy imports reconcile.
+  const snapshot = await read(code, {});
   const samples = new Map();
-  const capture = (key, record) => {
-    const r = normalizeReading(record, code);
-    if (r?.recorded_at) samples.set(key, r);
-    return r;
-  };
-  const [lastKey, value] = Object.entries(tail || {})[0] || [];
-  if (lastKey) {
-    latest = capture(lastKey, value);
-    if (lastKey !== cursor) {
-      const page = await read(code, {
-        orderBy: "$key",
-        ...(cursor ? { startAt: cursor } : {}),
-        limitToFirst: 501,
-      });
-      const keys = Object.keys(page || {}).sort();
-      for (const k of keys) capture(k, page[k]);
-      nextCursor = keys.at(-1) ?? cursor;
-    }
-  } else {
-    nextCursor = null;
+  let latest = null;
+  for (const [key, record] of Object.entries(snapshot || {})) {
+    const reading = normalizeReading(record, code, key);
+    if (!reading?.recorded_at) continue;
+    samples.set(key, reading);
+    if (!latest || reading.recorded_at >= latest.recorded_at) latest = reading;
   }
   await sequelize.transaction(async (transaction) => {
     if (samples.size) {
@@ -109,7 +107,8 @@ export async function syncBulb(bulb, read) {
         `INSERT INTO firebase_samples (bulb_id, sample_key, reading_timestamp, meter, interval_kwh, reading)
         SELECT $1, r.* FROM jsonb_to_recordset($2::jsonb) AS r(sample_key text, reading_timestamp timestamptz, meter numeric, interval_kwh numeric, reading jsonb)
         ON CONFLICT (bulb_id, sample_key) DO UPDATE SET reading_timestamp=EXCLUDED.reading_timestamp,
-        meter=EXCLUDED.meter, interval_kwh=EXCLUDED.interval_kwh, reading=EXCLUDED.reading`,
+        meter=EXCLUDED.meter, interval_kwh=EXCLUDED.interval_kwh, reading=EXCLUDED.reading
+        WHERE firebase_samples.reading IS DISTINCT FROM EXCLUDED.reading`,
         { bind: [id, JSON.stringify(records)], transaction },
       );
     }
@@ -117,7 +116,7 @@ export async function syncBulb(bulb, read) {
       `INSERT INTO firebase_devices (bulb_id, latest, cursor_key, checked_at, available)
       VALUES ($1, $2::jsonb, $3, now(), true) ON CONFLICT (bulb_id) DO UPDATE SET
       latest=EXCLUDED.latest, cursor_key=EXCLUDED.cursor_key, checked_at=now(), available=true`,
-      { bind: [id, latest && JSON.stringify(latest), nextCursor], transaction },
+      { bind: [id, latest && JSON.stringify(latest), null], transaction },
     );
   });
 }

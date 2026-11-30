@@ -203,3 +203,29 @@ it("estimates 5.1 seconds of ON time across IST midnight and excludes a long ON 
     assert.ok(Math.abs(result.body.data[0].units_consumed - 30 * seconds / 3600000) < 1e-12);
   }
 });
+
+it("recovers a delayed ON event, pairs by gateway time and prices the interval once", async () => {
+  const bulb = (await moderator.post(inventory + "/bulbs").send({
+    division_id: division.id, bulb_name: "Paired gateway", bulb_code: "LG005", wattage: 30,
+  }).expect(201)).body;
+  const start = Date.parse("2026-11-28T23:30:00+05:30");
+  const record = (seq, elapsed, status) => ({
+    deviceId: "LG005", status, previousStatus: status === "ON" ? "OFF" : "ON",
+    eventTimeKnown: true, eventSequence: seq, sampleUptimeMs: 5000 + elapsed,
+    eventTimestamp: start + elapsed, timestamp: start + 86400000, simulated: true,
+  });
+  const records = devices.LG005 = { "s19c-fe513ddf-10": record(10, 3600000, "OFF") };
+  await connect(bulb);
+  records["s19c-fe513ddf-9"] = record(9, 0, "ON");
+  records["s19c-fe513ddf-11"] = record(11, 4000000, "ON");
+  records["s19c-fe513ddf-12"] = { ...record(12, 4100000, "OFF"), sampleUptimeMs: 0 };
+  await connect(bulb);
+  await connect(bulb);
+  for (const day of ["2026-11-28", "2026-11-29"]) {
+    const result = await admin.get(`/api/divisions/${division.id}/bulbs`)
+      .query({ from: day, to: day, search: "LG005" }).expect(200);
+    const row = result.body.data[0];
+    assert.equal(Number(row.units_consumed), 0.015);
+    assert.ok(Number(row.total_cost) > 0);
+  }
+});

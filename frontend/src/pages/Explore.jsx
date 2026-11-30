@@ -297,7 +297,7 @@ function BulbDetail({ bulb, onClose }) {
         <Pagination meta={energy.data?.pagination} onPage={setPage} />
       </QueryState>
       <p className="helper">
-        Status-based estimates use rated watts × observed ON hours ÷ 1,000. ON gaps over 10 seconds are unknown and excluded. Costs use the current rate.
+        Status-based estimates use rated watts × observed ON hours ÷ 1,000. Gateway events count completed ON-to-OFF pairs. Older periodic ON readings count gaps up to 10 seconds. Costs use the current rate.
       </p>
     </Modal>
   );
