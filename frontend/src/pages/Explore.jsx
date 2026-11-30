@@ -219,33 +219,41 @@ export function DivisionPage() {
   );
 }
 function BulbDetail({ bulb, onClose }) {
-  const { range } = useApp();
+  const { range, config } = useApp();
   const [page, setPage] = useState(1);
   const energy = useQuery(`/bulbs/${bulb.id}/energy`, {
       ...range,
       page,
       limit: 8,
-    }),
-    status = useQuery(`/bulbs/${bulb.id}/status`);
+    }, { poll: true }),
+    status = useQuery(`/bulbs/${bulb.id}/status`, {}, { poll: true });
   return (
     <Modal title={`${bulb.bulb_code} · Reading history`} onClose={onClose} wide>
       <p className="modal-description">
         {bulb.bulb_name} · {bulb.wattage}W ·{" "}
-        {bulb.controller_id || "No controller assigned"}
+        {config?.demo ? bulb.controller_id : "Firebase device " + bulb.bulb_code}
       </p>
       <QueryState query={status}>
-        {status.data?.latest && (
+        {status.data?.unavailable && <p role="status">Firebase readings are temporarily unavailable.</p>}
+        {status.data && (
           <div className="reading-summary">
-            <Status value={status.data.latest.status} />
+            <Status value={status.data.latest?.status} />
+            {!config?.demo && <>
+              <span>Current (A) <strong>{number(status.data.latest?.amps, 3)}</strong></span>
+              <span>Voltage (V) <strong>{number(status.data.latest?.volts, 2)}</strong></span>
+              <span>Power (W) <strong>{number(status.data.latest?.watts, 2)}</strong></span>
+              <span>Last reported <strong>{stamp(status.data.latest?.recorded_at)}</strong></span>
+              {status.data.latest?.simulated && <span className="demo-tag">Simulated reading</span>}
+            </>}
             <span>
               Lifetime measured:{" "}
               <strong>
-                {number(status.data.latest.units_consumed, 3)} kWh
+                {number(status.data.latest?.units_consumed, 3)} {status.data.latest?.units_consumed != null && "kWh"}
               </strong>
             </span>
             <span>
               Lifetime cost at current rate:{" "}
-              <strong>{currency(status.data.latest.total_cost)}</strong>
+              <strong>{currency(status.data.latest?.total_cost)}</strong>
             </span>
           </div>
         )}
@@ -256,8 +264,9 @@ function BulbDetail({ bulb, onClose }) {
             <thead>
               <tr>
                 <th>Reported at</th>
-                <th>Meter value</th>
-                <th>Increment</th>
+                {!config?.demo && <><th>Status</th><th>Current (A)</th></>}
+                <th>Meter (kWh)</th>
+                <th>Increment (kWh)</th>
                 <th>Cost</th>
               </tr>
             </thead>
@@ -265,13 +274,17 @@ function BulbDetail({ bulb, onClose }) {
               {energy.data?.data.map((r) => (
                 <tr key={r.id}>
                   <td>{stamp(r.reading_timestamp)}</td>
+                  {!config?.demo && <>
+                    <td><Status value={r.reading?.status} /> {r.reading?.simulated && <small className="block-muted">Simulated</small>}</td>
+                    <td>{number(r.reading?.amps, 3)}</td>
+                  </>}
                   <td>
-                    {number(r.raw_value, 3)} kWh{" "}
+                    {number(r.raw_value, 3)}{" "}
                     <span className="quiet-label">
-                      {r.reading_type.toLowerCase()}
+                      {r.reading_type?.toLowerCase()}
                     </span>
                   </td>
-                  <td>{number(r.energy_consumed, 3)} kWh</td>
+                  <td>{number(r.energy_consumed, 3)}</td>
                   <td>{currency(r.total_cost)}</td>
                 </tr>
               ))}
@@ -292,7 +305,7 @@ function BulbDetail({ bulb, onClose }) {
 }
 export function BulbsPage() {
   const { id, wattage } = useParams(),
-    { range, refresh } = useApp();
+    { range, refresh, config } = useApp();
   const [page, setPage] = useState(1),
     [search, setSearch] = useState(""),
     [debounced, setDebounced] = useState(""),
@@ -314,13 +327,15 @@ export function BulbsPage() {
     );
   const data = division.data;
   function exportPage() {
-    const escape = (s) => `"${String(s ?? "").replaceAll('"', '""')}"`;
+    const escape = (s) => `"${String(s ?? "-").replaceAll('"', '""')}"`;
     const rows = [
       [
         "Bulb ID",
         "Name",
         "Wattage",
         "Status",
+        "Current A",
+        "Simulated",
         "kWh",
         "Cost INR",
         "Last updated",
@@ -330,6 +345,8 @@ export function BulbsPage() {
         b.bulb_name,
         b.wattage,
         b.status,
+        b.reading?.amps,
+        b.reading?.simulated,
         b.units_consumed,
         b.total_cost,
         b.last_updated,
@@ -343,7 +360,7 @@ export function BulbsPage() {
     );
     const a = document.createElement("a");
     a.href = url;
-    a.download = `lumen-grid-${wattage}W-page-${page}.csv`;
+    a.download = `candela-technologies-${wattage}W-page-${page}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     toast.success("Current page exported");
@@ -377,7 +394,7 @@ export function BulbsPage() {
         <div className="table-toolbar">
           <div>
             <h2>Individual bulbs</h2>
-            <p>Latest controller status · Read-only</p>
+            <p>Latest reported status · Read-only</p>
           </div>
           <div className="table-actions">
             <div className="search-box">
@@ -421,6 +438,7 @@ export function BulbsPage() {
                   <th>Bulb name</th>
                   <th>Wattage</th>
                   <th>Current status</th>
+                  {!config?.demo && <th>Current (A)</th>}
                   <th>Units consumed</th>
                   <th>Electricity cost</th>
                   <th>Last reported</th>
@@ -444,9 +462,11 @@ export function BulbsPage() {
                     </td>
                     <td>
                       <Status value={b.status} />
+                      {b.reading?.simulated && <small className="block-muted">Simulated</small>}
                     </td>
+                    {!config?.demo && <td className="numeric">{number(b.reading?.amps, 3)}</td>}
                     <td className="numeric">
-                      {number(b.units_consumed, 3)} <small>kWh</small>
+                      {number(b.units_consumed, 3)} {b.units_consumed != null && <small>kWh</small>}
                     </td>
                     <td className="numeric">{currency(b.total_cost)}</td>
                     <td className="timestamp">

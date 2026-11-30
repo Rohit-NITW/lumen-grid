@@ -1,41 +1,9 @@
-# Delivery verification
+# Verification
 
-Verified on 25 November 2026 with Node.js 24.22.3 and a real PostgreSQL 17.6 instance. This report describes completed checks, not a claim of production deployment.
+Run `npm run build` and `npm test` from the repository root. The tests exercise PostgreSQL migrations, session and role checks, approvals, tariffs, inventory, monitoring and the development controller API.
 
-| Check | Result |
-| --- | --- |
-| PostgreSQL cluster initialization | Passed |
-| Sequelize initial schema migration | Passed |
-| Demo database seeding | Passed |
-| Vite production frontend build | Passed |
-| Backend integration suite | **24 passed, 0 failed** across 3 suites |
-| Production dependency audit | **0 reported vulnerabilities** (`npm audit --omit=dev`) |
-| Served SPA entry/deep-link routes | Passed through the Express HTTP integration suite |
-| Browser rendering and interactive UI QA | Not verified: the managed browser-preview relay was unavailable |
-| Docker build / Docker Compose startup | Not executed: Docker was unavailable |
-| Production deployment | Not created; requires a Node.js host and PostgreSQL |
-| Physical controller communication | Not implemented, as requested; authenticated HTTP ingestion was tested |
+The live-mode integration tests use the two supplied LG001 Firebase payloads. They verify the displayed API values for status, current, simulation flag and device time, missing energy and cost, exact-ID matching, globally unique inventory, missing-device behavior, and the transition when a device starts or stops reporting.
 
-The final successful checks were `npm run build`, `npm test`, and `npm audit --omit=dev`. The test command created a disposable PostgreSQL database, ran migrations and seed data, tested the HTTP endpoints, and removed its test database afterward.
+For a deployed smoke test, sign in as moderator, add LG001 in the correct location and division, then compare its current, status and timestamp with the newest Firebase push record. Register an unused ID to verify the dash placeholders. The private reader credentials and a deployed Render service are required for this final remote check.
 
-## Tested behavior
-
-- Health and public configuration endpoints.
-- Built frontend entry routes and deep links.
-- Invalid credentials, protected JWT cookies, logout and cross-origin mutation rejection.
-- Administrator-only login and server-side role enforcement for requests, decisions and tariff changes.
-- Registration validation, password hashing, email normalization and rejection of client-supplied privileges.
-- Exact pending-approval message, approval/rejection workflows, authenticated access after approval and immutable decision history.
-- Every location/division/wattage/bulb monitoring route, individual status and reading history.
-- Measured energy totals that reconcile across the hierarchy, independent current status counts, and cost calculations at the current rate.
-- Pagination, search and status filters; invalid dates/IDs; empty reporting periods.
-- All analytics datasets, location/division scoping, IST day boundaries and decimal rounding.
-- Tariff updates with retained history and unchanged consumption.
-- Controller key validation, bulb assignment checks, precision limits and future timestamp rejection.
-- Zero-energy cumulative baselines, subsequent measured differences and status history.
-- Identical retries, conflicting retries, out-of-order readings, meter resets and reading-mode mismatches.
-- Three concurrent submissions of one controller event producing exactly one new increment.
-- Interval-meter ingestion and retry deduplication.
-- Newly ingested controller readings appearing in monitoring responses.
-
-The Sequelize dependency uses a tested UUID 11 override to avoid the vulnerable transitive UUID version reported by the dependency audit. Application secrets, local databases and node_modules are intentionally absent from the deliverable archive. The supplied lockfile pins the dependency tree; installation recreates it.
+On 30 November 2026 the production frontend build passed, all 27 API tests passed against an isolated PGlite PostgreSQL engine, and the Render Blueprint passed Render’s published JSON schema. The host sandbox blocked native PostgreSQL shared-memory allocation. Browser checks covered moderator sign-in, adding a location, division and bulb, both LG001 history records, and the five missing-reading placeholders for LG003. Firebase inputs for these checks were the supplied samples. The private production connection and Render deployment require the owner’s secrets.

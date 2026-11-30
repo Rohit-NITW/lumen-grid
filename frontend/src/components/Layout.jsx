@@ -95,7 +95,7 @@ export default function Layout() {
               {n.label}
             </NavLink>
           ))}
-          {user.role === "ADMIN" && (
+          {user.role === "MODERATOR" && (
             <>
               <div className="nav-label administration-label">MANAGEMENT</div>
               <NavLink
@@ -106,7 +106,10 @@ export default function Layout() {
                 onClick={() => setMobile(false)}
               >
                 <ShieldCheck size={19} />
-                User approvals
+                Admin requests
+              </NavLink>
+              <NavLink to="/inventory" className="nav-item" onClick={() => setMobile(false)}>
+                <MapPin size={19} /> Manage inventory
               </NavLink>
             </>
           )}
@@ -133,9 +136,9 @@ export default function Layout() {
             Help & information
           </button>
           <div className="sidebar-footer">
-            <span className="small-logo">L</span>
+            <span className="small-logo">C</span>
             <span>
-              LumenGrid <small>v1.0</small>
+              Candela Technologies <small>v1.0</small>
             </span>
           </div>
         </div>
@@ -156,7 +159,8 @@ export default function Layout() {
             <span className="topbar-slash">/</span>
             <span className="topbar-page">
               {admin
-                ? "User approvals"
+                ? "Admin requests"
+                : location.pathname === "/inventory" ? "Manage inventory"
                 : location.pathname.includes("analytics")
                   ? "Energy analytics"
                   : location.pathname.includes("settings")
@@ -185,7 +189,7 @@ export default function Layout() {
                 <span className="profile-text">
                   <strong>{user.full_name}</strong>
                   <small>
-                    {user.role === "ADMIN" ? "Administrator" : user.designation}
+                    {user.role === "MODERATOR" ? "Moderator" : "Admin"}
                   </small>
                 </span>
                 <ChevronDown size={15} />
@@ -210,7 +214,7 @@ export default function Layout() {
           <Outlet />
         </main>
         <footer className="page-footer">
-          <span>© {new Date().getFullYear()} LumenGrid</span>
+          <span>© {new Date().getFullYear()} Candela Technologies</span>
           <span>Smart infrastructure. Measurable impact.</span>
         </footer>
       </div>
@@ -236,8 +240,8 @@ export default function Layout() {
             </p>
             <h3>Account access</h3>
             <p>
-              New registrations require administrator approval. Only
-              administrators can review requests and change the tariff.
+              New registrations require moderator approval. Only
+              moderators can review requests and change the tariff.
             </p>
             {config?.demo && (
               <div className="notice">

@@ -2,8 +2,9 @@ import { QueryTypes, Op } from "sequelize";
 import { z } from "zod";
 import Decimal from "decimal.js";
 import { sequelize, ElectricityRate } from "../models/index.js";
+import { config } from "../config/env.js";
 import { ApiError } from "../middleware/errors.js";
-export const money = (units, rate) =>
+export const money = (units, rate) => units == null ? null :
   new Decimal(units || 0)
     .mul(rate || 0)
     .toDecimalPlaces(2)
@@ -62,20 +63,25 @@ export async function currentRate() {
   return { ...rate.toJSON(), unit_cost: Number(rate.unit_cost) };
 }
 // Pre-aggregate both one-to-many histories before joining to bulbs to avoid multiplying consumption.
-const cte = `WITH latest_status AS (
-  SELECT DISTINCT ON (bulb_id) bulb_id, status, recorded_at FROM bulb_status ORDER BY bulb_id, recorded_at DESC, id DESC
-), energy AS (
-  SELECT bulb_id, SUM(energy_consumed) AS units FROM energy_readings
+export const energySource = config.demo ? "energy_readings" : "firebase_energy";
+const latestStatus = config.demo
+  ? `SELECT DISTINCT ON (bulb_id) bulb_id, status, recorded_at, NULL::jsonb AS reading, true AS available
+     FROM bulb_status ORDER BY bulb_id, recorded_at DESC, id DESC`
+  : `SELECT bulb_id, latest->>'status' AS status, (latest->>'recorded_at')::timestamptz AS recorded_at,
+     latest AS reading, available FROM firebase_devices WHERE available`;
+const cte = `WITH latest_status AS (${latestStatus}), energy AS (
+  SELECT bulb_id, SUM(energy_consumed) AS units FROM ${energySource}
   WHERE reading_timestamp >= :start AND reading_timestamp < :end GROUP BY bulb_id
 ), inventory AS (
-  SELECT b.*, d.location_id, d.division_name, l.location_name, s.status, s.recorded_at,
-    COALESCE(e.units, 0) AS units FROM bulbs b JOIN divisions d ON d.id = b.division_id
-    JOIN locations l ON l.id = d.location_id LEFT JOIN latest_status s ON s.bulb_id = b.id
-    LEFT JOIN energy e ON e.bulb_id = b.id WHERE b.is_active = true
+  SELECT b.*, d.location_id, d.division_name, l.location_name, s.status, s.recorded_at, s.reading,
+    ${config.demo ? "COALESCE(e.units,0)" : "CASE WHEN s.reading IS NOT NULL THEN e.units END"} AS units
+    FROM bulbs b JOIN divisions d ON d.id=b.division_id JOIN locations l ON l.id=d.location_id
+    LEFT JOIN latest_status s ON s.bulb_id=b.id LEFT JOIN energy e ON e.bulb_id=b.id WHERE b.is_active
 )`;
 const aggregates = `COUNT(i.id)::int AS total_bulbs, COUNT(i.id) FILTER (WHERE i.status='ON')::int AS bulbs_on,
   COUNT(i.id) FILTER (WHERE i.status='OFF')::int AS bulbs_off, COUNT(i.id) FILTER (WHERE i.status IS NULL)::int AS bulbs_unknown,
-  COALESCE(SUM(i.units),0) AS units_consumed, MAX(i.recorded_at) AS last_updated`;
+  ${config.demo ? "COALESCE(SUM(i.units),0)" : "SUM(i.units)"} AS units_consumed, MAX(i.recorded_at) AS last_updated`;
+const asNumber = value => value == null ? null : Number(value);
 export async function summaryData(query = {}, filters = {}) {
   const range = rangeFor(query),
     rate = await currentRate();
@@ -92,7 +98,7 @@ export async function summaryData(query = {}, filters = {}) {
   return {
     ...row,
     total_cost: money(row.units_consumed, rate.unit_cost),
-    units_consumed: Number(row.units_consumed),
+    units_consumed: asNumber(row.units_consumed),
     rate,
     range,
   };
@@ -118,7 +124,7 @@ export async function groupedData(kind, query = {}, filters = {}) {
   return {
     data: rows.map((r) => ({
       ...r,
-      units_consumed: Number(r.units_consumed),
+      units_consumed: asNumber(r.units_consumed),
       total_cost: money(r.units_consumed, rate.unit_cost),
     })),
     range,
@@ -153,14 +159,14 @@ export async function bulbRows({
     { replacements, type: QueryTypes.SELECT },
   );
   const rows = await sequelize.query(
-    `${cte} SELECT i.id, i.bulb_name, i.bulb_code, i.wattage, COALESCE(i.status, 'UNKNOWN') AS status, i.units AS units_consumed, i.recorded_at AS last_updated, i.controller_id FROM inventory i ${where} ORDER BY i.bulb_code LIMIT :limit OFFSET :offset`,
+    `${cte} SELECT i.id, i.bulb_name, i.bulb_code, i.wattage, i.reading, i.status, i.units AS units_consumed, i.recorded_at AS last_updated, i.controller_id FROM inventory i ${where} ORDER BY i.bulb_code LIMIT :limit OFFSET :offset`,
     { replacements, type: QueryTypes.SELECT },
   );
   return {
     data: rows.map((r) => ({
       ...r,
       total_cost: money(r.units_consumed, rate.unit_cost),
-      units_consumed: Number(r.units_consumed),
+      units_consumed: asNumber(r.units_consumed),
     })),
     pagination: {
       page,
@@ -191,7 +197,8 @@ export async function analytics(query) {
   ]);
   const daily = await sequelize.query(
     `SELECT (e.reading_timestamp AT TIME ZONE 'Asia/Kolkata')::date AS date, SUM(e.energy_consumed) AS units_consumed
-    FROM energy_readings e JOIN bulbs b ON b.id=e.bulb_id JOIN divisions d ON d.id=b.division_id
+    FROM ${energySource} e JOIN bulbs b ON b.id=e.bulb_id JOIN divisions d ON d.id=b.division_id
+    ${config.demo ? "" : "JOIN firebase_devices fd ON fd.bulb_id=b.id AND fd.available AND fd.latest IS NOT NULL"}
     WHERE b.is_active=true AND e.reading_timestamp >= :start AND e.reading_timestamp < :end
       AND (:locationId IS NULL OR d.location_id=:locationId) AND (:divisionId IS NULL OR b.division_id=:divisionId)
     GROUP BY 1 ORDER BY 1`,
@@ -205,10 +212,10 @@ export async function analytics(query) {
     date = new Date(date.getTime() + 86400000)
   ) {
     const key = dateKey(date);
-    const units = mapped.get(key) || 0;
+    const units = mapped.get(key) ?? (config.demo ? 0 : null);
     filled.push({
       date: key,
-      units_consumed: Number(units),
+      units_consumed: asNumber(units),
       total_cost: money(units, rate.unit_cost),
     });
   }

@@ -17,7 +17,7 @@ export const config = {
   )
     .split(",")
     .map((s) => s.trim()),
-  demo: process.env.DEMO_MODE === "true",
+  demo: process.env.NODE_ENV !== "production" && process.env.DEMO_MODE === "true",
 };
 export function requireSecrets() {
   if (

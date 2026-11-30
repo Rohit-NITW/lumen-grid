@@ -18,11 +18,11 @@ api.interceptors.response.use(
 export const errorMessage = (e) =>
   e.response?.data?.message || "Could not reach the server. Please try again.";
 export const number = (value, digits = 0) =>
-  Number(value || 0).toLocaleString("en-IN", {
+  value == null ? "-" : Number(value).toLocaleString("en-IN", {
     maximumFractionDigits: digits,
     minimumFractionDigits: digits,
   });
-export const currency = (value, digits = 2) => `₹${number(value, digits)}`;
+export const currency = (value, digits = 2) => value == null ? "-" : `₹${number(value, digits)}`;
 export const stamp = (value) =>
   value
     ? new Date(value).toLocaleString("en-IN", {
@@ -32,7 +32,7 @@ export const stamp = (value) =>
         hour: "2-digit",
         minute: "2-digit",
       }) + " IST"
-    : "No reading yet";
+    : "-";
 export const shortDate = (value) =>
   new Date(`${value}T00:00:00`).toLocaleDateString("en-IN", {
     day: "numeric",

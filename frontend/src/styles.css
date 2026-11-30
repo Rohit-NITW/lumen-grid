@@ -3407,3 +3407,9 @@ th {
     scroll-behavior: auto !important;
   }
 }
+
+.sidebar .brand { white-space: normal; font-size: 18px; line-height: 1.1; }
+.sidebar .brand-weight { display: block; }
+.brand-icon { flex-shrink: 0; }
+.inventory-panel { max-width: 680px; }
+.inventory-form { padding: 24px; }

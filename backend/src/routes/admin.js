@@ -1,11 +1,11 @@
 import { Router } from "express";
 import { z } from "zod";
 import { User, ApprovalHistory, sequelize } from "../models/index.js";
-import { authenticate, requireAdmin } from "../middleware/auth.js";
+import { authenticate, requireModerator } from "../middleware/auth.js";
 import { ApiError } from "../middleware/errors.js";
 import { idSchema, pagination, meta } from "../services/validation.js";
 export const adminRouter = Router();
-adminRouter.use(authenticate, requireAdmin);
+adminRouter.use(authenticate, requireModerator);
 async function listUsers(req, res, pending = false) {
   const { page, limit, offset } = pagination(req.query);
   const status = pending
@@ -56,8 +56,8 @@ async function decide(req, res, action) {
       lock: transaction.LOCK.UPDATE,
     });
     if (!applicant) throw new ApiError(404, "User not found.");
-    if (applicant.role === "ADMIN")
-      throw new ApiError(403, "Administrator accounts cannot be changed here.");
+    if (applicant.role === "MODERATOR")
+      throw new ApiError(403, "Moderator accounts cannot be changed here.");
     if (applicant.approval_status !== "PENDING")
       throw new ApiError(409, "This request has already been reviewed.");
     await applicant.update({ approval_status: action }, { transaction });

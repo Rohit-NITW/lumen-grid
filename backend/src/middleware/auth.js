@@ -11,7 +11,7 @@ export const cookieOptions = () => ({
 });
 export async function authenticate(req, res, next) {
   const token =
-    req.cookies?.lumen_session ||
+    req.cookies?.candela_session ||
     (req.headers.authorization?.startsWith("Bearer ")
       ? req.headers.authorization.slice(7)
       : null);
@@ -21,8 +21,8 @@ export async function authenticate(req, res, next) {
   try {
     decoded = jwt.verify(token, config.jwtSecret, {
       algorithms: ["HS256"],
-      issuer: "lumen-grid",
-      audience: "lumen-grid-app",
+      issuer: "candela-technologies",
+      audience: "candela-technologies-app",
     });
   } catch {
     throw new ApiError(
@@ -37,9 +37,9 @@ export async function authenticate(req, res, next) {
   req.user = user;
   next();
 }
-export function requireAdmin(req, res, next) {
-  if (req.user.role !== "ADMIN")
-    throw new ApiError(403, "Administrator access is required.", "FORBIDDEN");
+export function requireModerator(req, res, next) {
+  if (req.user.role !== "MODERATOR")
+    throw new ApiError(403, "Moderator access is required.", "FORBIDDEN");
   next();
 }
 export function originGuard(req, res, next) {

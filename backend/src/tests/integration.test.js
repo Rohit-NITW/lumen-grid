@@ -38,11 +38,11 @@ const registration = {
 before(async () => {
   await admin
     .post("/api/auth/admin-login")
-    .send({ email: "admin@lumengrid.local", password: "DemoAdmin!2026" })
+    .send({ email: "moderator@candela.example", password: "DemoAdmin!2026" })
     .expect(200);
   await operator
     .post("/api/auth/login")
-    .send({ email: "operator@lumengrid.local", password: "DemoUser!2026" })
+    .send({ email: "admin@candela.example", password: "DemoUser!2026" })
     .expect(200);
   exampleBulb = await Bulb.findOne({ order: [["id", "ASC"]] });
   divisionId = exampleBulb.division_id;
@@ -75,7 +75,7 @@ describe("Authentication and authorization", () => {
       "/settings",
     ]) {
       const result = await request(app).get(route).expect(200);
-      assert.match(result.text, /LumenGrid/);
+      assert.match(result.text, /Candela Technologies/);
       assert.match(result.text, /id="root"/);
     }
   });
@@ -83,19 +83,19 @@ describe("Authentication and authorization", () => {
     await request(app).get("/api/monitoring/summary").expect(401);
     await request(app)
       .post("/api/auth/login")
-      .send({ email: "operator@lumengrid.local", password: "incorrect" })
+      .send({ email: "admin@candela.example", password: "incorrect" })
       .expect(401);
   });
   it("issues a protected JWT cookie without exposing password hashes", async () => {
     const result = await request(app)
       .post("/api/auth/login")
-      .send({ email: "operator@lumengrid.local", password: "DemoUser!2026" })
+      .send({ email: "admin@candela.example", password: "DemoUser!2026" })
       .expect(200);
     assert.match(result.headers["set-cookie"][0], /HttpOnly/);
     assert.match(result.headers["set-cookie"][0], /SameSite=Strict/);
     assert.equal(result.body.user.password_hash, undefined);
     const p = await operator.get("/api/auth/profile").expect(200);
-    assert.equal(p.body.user.role, "USER");
+    assert.equal(p.body.user.role, "ADMIN");
     assert.equal(p.body.user.password_hash, undefined);
   });
   it("blocks users from every administrator mutation and dedicated admin login", async () => {
@@ -109,7 +109,7 @@ describe("Authentication and authorization", () => {
       .expect(403);
     await request(app)
       .post("/api/auth/admin-login")
-      .send({ email: "operator@lumengrid.local", password: "DemoUser!2026" })
+      .send({ email: "admin@candela.example", password: "DemoUser!2026" })
       .expect(403);
   });
   it("validates registration, rejects privilege fields and normalizes email", async () => {
@@ -119,14 +119,14 @@ describe("Authentication and authorization", () => {
       .expect(400);
     await request(app)
       .post("/api/auth/register")
-      .send({ ...registration, role: "ADMIN" })
+      .send({ ...registration, role: "MODERATOR" })
       .expect(400);
     const r = await request(app)
       .post("/api/auth/register")
       .send({ ...registration, email: "INTEGRATION@example.com" })
       .expect(201);
     assert.equal(r.body.user.email, registration.email);
-    assert.equal(r.body.user.role, "USER");
+    assert.equal(r.body.user.role, "ADMIN");
     assert.equal(r.body.user.approval_status, "PENDING");
     assert.equal(r.body.user.password_hash, undefined);
     const stored = await User.scope("withPassword").findByPk(r.body.user.id);

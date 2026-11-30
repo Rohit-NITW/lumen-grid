@@ -6,11 +6,17 @@ dotenv.config({ path: path.join(root, ".env"), quiet: true });
 let postgres;
 if (process.env.EMBEDDED_POSTGRES === "true") {
   const { startLocalDatabase } = await import("./database.mjs");
-  postgres = await startLocalDatabase({ directory: ".data/demo" });
+  const demo = process.env.DEMO_MODE === "true" && process.env.NODE_ENV !== "production";
+  postgres = await startLocalDatabase({ directory: demo ? ".data/demo" : ".data/live" });
   const { migrator } = await import("../backend/src/migrate.js");
   await migrator.up();
-  const { seedDemo } = await import("../backend/src/seeders/demo.js");
-  await seedDemo();
+  if (demo) {
+    const { seedDemo } = await import("../backend/src/seeders/demo.js");
+    await seedDemo();
+  } else {
+    const { bootstrapAdmin } = await import("../backend/src/seeders/admin.js");
+    await bootstrapAdmin();
+  }
   const { sequelize } = await import("../backend/src/models/index.js");
   await sequelize.close();
 }

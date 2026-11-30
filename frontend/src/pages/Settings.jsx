@@ -16,7 +16,7 @@ export default function Settings() {
     [page, setPage] = useState(1);
   const rate = useQuery("/electricity/rate"),
     history = useQuery(
-      user.role === "ADMIN" ? "/electricity/rate-history" : null,
+      user.role === "MODERATOR" ? "/electricity/rate-history" : null,
       { page, limit: 8 },
     );
   return (
@@ -46,7 +46,7 @@ export default function Settings() {
               ["Contact number", user.contact_number],
               [
                 "Role",
-                user.role === "ADMIN" ? "Administrator" : "Monitoring user",
+                user.role === "MODERATOR" ? "Moderator" : "Admin",
               ],
             ].map(([k, v]) => (
               <div key={k}>
@@ -74,7 +74,7 @@ export default function Settings() {
                   <small> / kWh</small>
                 </strong>
                 <p>Effective from {stamp(rate.data.effective_from)}</p>
-                {user.role === "ADMIN" ? (
+                {user.role === "MODERATOR" ? (
                   <Button variant="secondary" onClick={() => setEditing(true)}>
                     <Pencil size={15} />
                     Edit unit cost
@@ -82,7 +82,7 @@ export default function Settings() {
                 ) : (
                   <span className="helper">
                     <ShieldCheck size={15} />
-                    Managed by your administrator
+                    Managed by your moderator
                   </span>
                 )}
               </div>
@@ -94,13 +94,13 @@ export default function Settings() {
           </div>
         </section>
       </div>
-      {user.role === "ADMIN" && (
+      {user.role === "MODERATOR" && (
         <section className="panel rate-history">
           <div className="panel-heading">
             <div>
               <h2>Rate history</h2>
               <p>
-                Every tariff change, with its administrator and effective date
+                Every tariff change, with its moderator and effective date
               </p>
             </div>
             <Clock3 size={19} />

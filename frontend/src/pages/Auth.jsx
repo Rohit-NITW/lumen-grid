@@ -71,7 +71,7 @@ export default function Auth({
   });
   if (user)
     return (
-      <Navigate to={user.role === "ADMIN" && admin ? "/admin" : "/"} replace />
+      <Navigate to={user.role === "MODERATOR" && admin ? "/admin" : "/"} replace />
     );
   const update = (e) => setForm({ ...form, [e.target.name]: e.target.value });
   const submit = async (e) => {
@@ -83,7 +83,7 @@ export default function Auth({
         await api.post("/auth/register", form);
         navigate("/pending");
       } else {
-        const r = await api.post(admin ? "/auth/admin-login" : "/auth/login", {
+        const r = await api.post(admin ? "/auth/moderator-login" : "/auth/login", {
           email: form.email,
           password: form.password,
         });
@@ -145,8 +145,8 @@ export default function Auth({
               </div>
               <h2>Request received.</h2>
               <p className="auth-subtitle">
-                Your registration has been submitted successfully. An
-                administrator will review your request before you can access the
+                Your registration has been submitted successfully. A
+                moderator will review your request before you can access the
                 monitoring dashboard.
               </p>
               <div className="pending-note">
@@ -177,17 +177,17 @@ export default function Auth({
               <div className="auth-form-heading">
                 <span className="auth-kicker">
                   {admin
-                    ? "ADMINISTRATOR PORTAL"
+                    ? "MODERATOR PORTAL"
                     : register
                       ? "JOIN YOUR WORKSPACE"
-                      : "WELCOME TO LUMENGRID"}
+                      : "WELCOME TO CANDELA TECHNOLOGIES"}
                 </span>
                 <h2>
                   {register
-                    ? "Create your account"
+                    ? "Request admin access"
                     : admin
-                      ? "Administrator sign in"
-                      : "Welcome back"}
+                      ? "Moderator sign in"
+                      : "Admin sign in"}
                 </h2>
                 <p>
                   {register
@@ -321,7 +321,7 @@ export default function Auth({
                   ? "Already have an account?"
                   : admin
                     ? "Looking for the monitoring workspace?"
-                    : "New to LumenGrid?"}{" "}
+                    : "New to Candela Technologies?"}{" "}
                 <Link to={register || admin ? "/login" : "/register"}>
                   {register || admin ? "Sign in" : "Request access"}
                 </Link>
@@ -330,7 +330,7 @@ export default function Auth({
                 <div className="demo-login">
                   <span>EXPLORE THE DEMO</span>
                   <p>
-                    Try the {admin ? "administrator" : "monitoring"} experience
+                    Try the {admin ? "moderator" : "monitoring"} experience
                     with sample data.
                   </p>
                   <Button
@@ -341,30 +341,30 @@ export default function Auth({
                       setForm({
                         ...form,
                         email: admin
-                          ? "admin@lumengrid.local"
-                          : "operator@lumengrid.local",
+                          ? "moderator@candela.example"
+                          : "admin@candela.example",
                         password: admin ? "DemoAdmin!2026" : "DemoUser!2026",
                       });
                       setError("");
                     }}
                   >
-                    Use demo {admin ? "administrator" : "account"}
+                    Use demo {admin ? "moderator" : "account"}
                   </Button>
                 </div>
               )}
               <div className="auth-security">
                 <ShieldCheck size={15} />
                 {register
-                  ? "Access is granted after administrator approval."
+                  ? "Access is granted after moderator approval."
                   : "Secure access. Authorized personnel only."}
               </div>
             </>
           )}
         </div>
         <div className="auth-form-footer">
-          <span>© {new Date().getFullYear()} LumenGrid</span>
-          <Link to={admin ? "/login" : "/admin/login"}>
-            {admin ? "Monitoring sign in" : "Administrator portal"}
+          <span>© {new Date().getFullYear()} Candela Technologies</span>
+          <Link to={admin ? "/login" : "/moderator/login"}>
+            {admin ? "Admin sign in" : "Moderator portal"}
           </Link>
         </div>
       </section>

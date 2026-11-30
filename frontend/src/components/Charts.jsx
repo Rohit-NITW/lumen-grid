@@ -24,7 +24,7 @@ const colors = [
   "#94a3b8",
 ];
 export function TrendChart({ data = [], cost = false, small = false }) {
-  if (!data.length) return <Empty title="No readings yet" />;
+  if (!data.some(row => row.units_consumed != null)) return <Empty title="No energy readings in this period" />;
   return (
     <div
       className={`chart-wrap ${small ? "small" : ""}`}

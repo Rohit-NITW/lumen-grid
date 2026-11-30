@@ -19,7 +19,7 @@ export const User = define(
     password_hash: str(),
     designation: str(100),
     contact_number: str(25),
-    role: { ...str(10), defaultValue: "USER" },
+    role: { ...str(10), defaultValue: "ADMIN" },
     approval_status: { ...str(10), defaultValue: "PENDING" },
   },
   {

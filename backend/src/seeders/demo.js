@@ -45,11 +45,11 @@ export async function seedDemo() {
     const admin = await User.create(
       {
         full_name: "System Administrator",
-        email: process.env.SEED_ADMIN_EMAIL || "admin@lumengrid.local",
+        email: process.env.SEED_ADMIN_EMAIL || "moderator@candela.example",
         password_hash: adminHash,
         designation: "Infrastructure Administrator",
         contact_number: "+91 90000 00001",
-        role: "ADMIN",
+        role: "MODERATOR",
         approval_status: "APPROVED",
       },
       opt,
@@ -57,11 +57,11 @@ export async function seedDemo() {
     const operator = await User.create(
       {
         full_name: "Aarav Sharma",
-        email: process.env.SEED_USER_EMAIL || "operator@lumengrid.local",
+        email: process.env.SEED_USER_EMAIL || "admin@candela.example",
         password_hash: userHash,
         designation: "Facilities Manager",
         contact_number: "+91 90000 00002",
-        role: "USER",
+        role: "ADMIN",
         approval_status: "APPROVED",
       },
       opt,
@@ -89,7 +89,7 @@ export async function seedDemo() {
           password_hash: userHash,
           designation,
           contact_number: `+91 90000 0001${i}`,
-          role: "USER",
+          role: "ADMIN",
           approval_status,
           created_at: new Date(+now - i * 86400000),
         },

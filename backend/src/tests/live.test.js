@@ -1,0 +1,188 @@
+import { after, before, it } from "node:test";
+import assert from "node:assert/strict";
+import request from "supertest";
+
+process.env.DEMO_MODE = "false";
+process.env.MODERATOR_EMAIL = "moderator@candela.test";
+process.env.ADMIN_EMAIL = "admin@candela.test";
+process.env.MODERATOR_PASSWORD = "PrivateTestModerator12";
+process.env.ADMIN_PASSWORD = "PrivateTestAdmin12";
+const { app } = await import("../app.js");
+const { sequelize } = await import("../models/index.js");
+const { bootstrapAdmin } = await import("../seeders/admin.js");
+const { syncBulb } = await import("../services/firebase.js");
+const moderator = request.agent(app),
+  admin = request.agent(app);
+const inventory = "/api/admin/inventory";
+const fixture = {
+  "-P7TstRIWh4Sq2A2c19T": {
+    current: 0.45,
+    deviceId: "LG001",
+    simulated: true,
+    status: "ON",
+    timestamp: 1795814561557,
+  },
+  "-P7WAcAGxTCUJtqZ6anN": {
+    current: 0.45,
+    deviceId: "LG001",
+    simulated: true,
+    status: "ON",
+    timestamp: 1795853026002,
+  },
+};
+const devices = { LG001: fixture };
+const range = { from: "2026-11-26", to: "2026-11-29" };
+let division, connected, waiting;
+const read = async (id, query) => {
+  if (!devices[id]) return null;
+  const entries = Object.entries(devices[id]).sort(([a], [b]) =>
+    a.localeCompare(b, "en"),
+  );
+  return Object.fromEntries(
+    query.limitToLast
+      ? entries.slice(-1)
+      : entries.filter(([k]) => !query.startAt || k >= query.startAt),
+  );
+};
+const connect = (bulb) => syncBulb(bulb, read);
+const status = async (bulb) =>
+  (await admin.get(`/api/bulbs/${bulb.id}/status`).expect(200)).body.latest;
+before(async () => {
+  await bootstrapAdmin();
+  await bootstrapAdmin();
+  await moderator
+    .post("/api/auth/moderator-login")
+    .send({
+      email: process.env.MODERATOR_EMAIL,
+      password: process.env.MODERATOR_PASSWORD,
+    })
+    .expect(200);
+  await admin
+    .post("/api/auth/login")
+    .send({
+      email: process.env.ADMIN_EMAIL,
+      password: process.env.ADMIN_PASSWORD,
+    })
+    .expect(200);
+});
+after(() => sequelize.close());
+it("restricts inventory writes to moderators and enforces exact, globally unique bulb IDs", async () => {
+  for (const kind of ["locations", "divisions", "bulbs"]) {
+    await admin
+      .post(inventory + "/" + kind)
+      .send({})
+      .expect(403);
+    await request(app)
+      .post(inventory + "/" + kind)
+      .send({})
+      .expect(401);
+  }
+  const site = (
+    await moderator
+      .post(inventory + "/locations")
+      .send({ location_name: "NITW test campus" })
+      .expect(201)
+  ).body;
+  division = (
+    await moderator
+      .post(inventory + "/divisions")
+      .send({ division_name: "Administrative block", location_id: site.id })
+      .expect(201)
+  ).body;
+  const input = {
+    division_id: division.id,
+    bulb_name: "Test bulb",
+    wattage: 40,
+  };
+  const add = (code, expected) =>
+    moderator
+      .post(inventory + "/bulbs")
+      .send({ ...input, bulb_code: code })
+      .expect(expected);
+  connected = (await add("LG001", 201)).body;
+  waiting = (await add("LG003", 201)).body;
+  await add("lg001", 400);
+  await add("LG001", 409);
+  await request(app)
+    .post("/api/auth/login")
+    .send({
+      email: process.env.MODERATOR_EMAIL,
+      password: process.env.MODERATOR_PASSWORD,
+    })
+    .expect(403);
+});
+it("shows the hardware current and simulated flag and leaves missing data null throughout the live APIs", async () => {
+  await connect(connected);
+  await connect(waiting);
+  const live = await status(connected);
+  assert.equal(live.status, "ON");
+  assert.equal(live.amps, 0.45);
+  assert.equal(live.simulated, true);
+  assert.equal(live.recorded_at, new Date(1795853026002).toISOString());
+  assert.equal(live.total_cost, null);
+  assert.equal(await status(waiting), null);
+  const list = (
+    await admin
+      .get(`/api/divisions/${division.id}/bulbs/40`)
+      .query(range)
+      .expect(200)
+  ).body.data;
+  assert.equal(list.length, 2);
+  assert.equal(list[0].reading.amps, 0.45);
+  for (const key of [
+    "reading",
+    "status",
+    "units_consumed",
+    "total_cost",
+    "last_updated",
+  ])
+    assert.equal(list[1][key], null, key);
+  const history = (
+    await admin
+      .get(`/api/bulbs/${connected.id}/energy`)
+      .query(range)
+      .expect(200)
+  ).body;
+  assert.equal(history.pagination.total, 2);
+  assert.equal(history.data[0].reading.amps, 0.45);
+  assert.equal(history.data[0].energy_consumed, null);
+  const analytics = (
+    await admin
+      .get("/api/analytics/consumption")
+      .query({ ...range, division_id: division.id })
+      .expect(200)
+  ).body;
+  assert.equal(analytics.summary.bulbs_unknown, 1);
+  assert.equal(analytics.summary.bulbs_on, 1);
+  assert.equal(analytics.summary.units_consumed, null);
+  assert(analytics.daily.every((row) => row.units_consumed === null));
+});
+it("picks up a newly reporting bulb, preserves zero and hides readings after removal or an ID mismatch", async () => {
+  devices.LG003 = {
+    first: {
+      ...Object.values(fixture)[0],
+      deviceId: "LG003",
+      current: 0,
+      status: "OFF",
+      interval_kwh: 0.25,
+    },
+  };
+  await connect(waiting);
+  await connect(waiting);
+  assert.equal((await status(waiting)).amps, 0);
+  assert.equal((await status(waiting)).status, "OFF");
+  const getRows = async () =>
+    (
+      await admin
+        .get(`/api/divisions/${division.id}/bulbs`)
+        .query({ ...range, search: "LG003" })
+        .expect(200)
+    ).body.data;
+  assert.equal((await getRows())[0].units_consumed, 0.25);
+  devices.LG003.first.deviceId = "LG001";
+  await connect(waiting);
+  assert.equal(await status(waiting), null);
+  delete devices.LG003;
+  await connect(waiting);
+  assert.equal((await getRows())[0].units_consumed, null);
+});

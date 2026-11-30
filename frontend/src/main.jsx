@@ -17,16 +17,17 @@ import Dashboard from "./pages/Dashboard";
 import { LocationPage, DivisionPage, BulbsPage } from "./pages/Explore";
 import Analytics from "./pages/Analytics";
 import Admin from "./pages/Admin";
+import Inventory from "./pages/Inventory";
 import Settings from "./pages/Settings";
 import "./styles.css";
 function Protected({ admin = false }) {
   const { user, booting } = useApp();
   if (booting) return <Loader />;
-  if (!user) return <Navigate to={admin ? "/admin/login" : "/login"} replace />;
-  if (admin && user.role !== "ADMIN")
+  if (!user) return <Navigate to={admin ? "/moderator/login" : "/login"} replace />;
+  if (admin && user.role !== "MODERATOR")
     return (
       <div className="error-panel">
-        <h1>Administrator access required</h1>
+        <h1>Moderator access required</h1>
         <p>Your account can access the monitoring workspace.</p>
         <Link className="button primary" to="/">
           Return to overview
@@ -44,7 +45,8 @@ function App() {
         <Route path="/login" element={<Auth />} />
         <Route path="/register" element={<Auth register />} />
         <Route path="/pending" element={<Auth pending />} />
-        <Route path="/admin/login" element={<Auth admin />} />
+        <Route path="/moderator/login" element={<Auth admin />} />
+        <Route path="/admin/login" element={<Navigate to="/moderator/login" replace />} />
         <Route element={<Protected />}>
           <Route element={<Layout />}>
             <Route index element={<Dashboard />} />
@@ -59,6 +61,7 @@ function App() {
             <Route path="settings" element={<Settings />} />
             <Route element={<Protected admin />}>
               <Route path="admin" element={<Admin />} />
+              <Route path="inventory" element={<Inventory />} />
             </Route>
             <Route
               path="*"

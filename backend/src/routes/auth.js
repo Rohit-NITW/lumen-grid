@@ -24,7 +24,7 @@ authRouter.post("/register", limiter, async (req, res) => {
     designation: input.designation,
     contact_number: input.contact_number,
     password_hash: await bcrypt.hash(input.password, 12),
-    role: "USER",
+    role: "ADMIN",
     approval_status: "PENDING",
   });
   res
@@ -47,8 +47,10 @@ async function login(req, res, admin = false) {
       "Email or password is incorrect.",
       "INVALID_CREDENTIALS",
     );
-  if (admin && user.role !== "ADMIN")
-    throw new ApiError(403, "This sign-in is reserved for administrators.");
+  if (admin && user.role !== "MODERATOR")
+    throw new ApiError(403, "This sign-in is reserved for moderators.");
+  if (!admin && user.role === "MODERATOR")
+    throw new ApiError(403, "Use the moderator sign-in page.");
   if (user.approval_status === "PENDING")
     throw new ApiError(
       403,
@@ -58,25 +60,25 @@ async function login(req, res, admin = false) {
   if (user.approval_status === "REJECTED")
     throw new ApiError(
       403,
-      "Your registration was rejected. Please contact an administrator.",
+      "Your registration was rejected. Please contact a moderator.",
       "REGISTRATION_REJECTED",
     );
   const token = jwt.sign({}, config.jwtSecret, {
     subject: String(user.id),
     algorithm: "HS256",
     expiresIn: "8h",
-    issuer: "lumen-grid",
-    audience: "lumen-grid-app",
+    issuer: "candela-technologies",
+    audience: "candela-technologies-app",
   });
   res
-    .cookie("lumen_session", token, cookieOptions())
+    .cookie("candela_session", token, cookieOptions())
     .json({ user: safeUser(user) });
 }
 authRouter.post("/login", limiter, (req, res) => login(req, res));
-authRouter.post("/admin-login", limiter, (req, res) => login(req, res, true));
+authRouter.post(["/moderator-login", "/admin-login"], limiter, (req, res) => login(req, res, true));
 authRouter.post("/logout", (req, res) => {
   const { maxAge, ...options } = cookieOptions();
-  res.clearCookie("lumen_session", options).json({ message: "Signed out." });
+  res.clearCookie("candela_session", options).json({ message: "Signed out." });
 });
 authRouter.get("/profile", authenticate, (req, res) =>
   res.json({ user: safeUser(req.user) }),

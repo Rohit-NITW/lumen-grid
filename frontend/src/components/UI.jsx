@@ -35,7 +35,7 @@ export function Brand({ light = false }) {
         <Zap size={23} fill="currentColor" strokeWidth={1.5} />
       </span>
       <span>
-        Lumen<span className="brand-weight">Grid</span>
+        Candela <span className="brand-weight">Technologies</span>
         <small>LIGHTING INTELLIGENCE</small>
       </span>
     </div>
@@ -54,6 +54,7 @@ export function Button({
   );
 }
 export function Status({ value }) {
+  if (!value || value === "UNKNOWN") return <span aria-label="No reported status">-</span>;
   return (
     <span className={`status ${String(value).toLowerCase()}`}>
       <i />
@@ -412,7 +413,7 @@ export function RateBar({ rate }) {
               <small> / kWh</small>
             </strong>
           </span>
-          {user.role === "ADMIN" && (
+          {user.role === "MODERATOR" && (
             <button className="text-button" onClick={() => setEditing(true)}>
               <Pencil size={13} />
               Edit

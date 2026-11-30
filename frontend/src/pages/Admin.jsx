@@ -58,12 +58,12 @@ export default function Admin() {
     <>
       <PageHeading
         eyebrow="ACCESS MANAGEMENT"
-        title="User approvals"
+        title="Admin requests"
         subtitle="Review registration requests and manage access to your workspace."
       >
         <span className="admin-badge">
           <ShieldCheck size={17} />
-          Administrator
+          Moderator
         </span>
       </PageHeading>
       <div className="admin-metrics">
@@ -135,7 +135,7 @@ export default function Admin() {
                     <>
                       <th>Applicant</th>
                       <th>Decision</th>
-                      <th>Administrator</th>
+                      <th>Moderator</th>
                       <th>Remarks</th>
                       <th>Reviewed at</th>
                     </>
@@ -240,7 +240,7 @@ export default function Admin() {
       </section>
       <div className="monitoring-note">
         <ShieldCheck size={16} />
-        Every approval decision is recorded with the administrator and
+        Every approval decision is recorded with the moderator and
         timestamp.
       </div>
       {decision && (

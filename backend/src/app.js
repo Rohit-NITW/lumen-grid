@@ -10,6 +10,7 @@ import { config, requireSecrets } from "./config/env.js";
 import { sequelize } from "./models/index.js";
 import { originGuard } from "./middleware/auth.js";
 import { errorHandler } from "./middleware/errors.js";
+import { inventoryRouter } from "./routes/inventory.js";
 import { authRouter } from "./routes/auth.js";
 import { adminRouter } from "./routes/admin.js";
 import { monitoringRouter } from "./routes/monitoring.js";
@@ -49,7 +50,7 @@ app.get("/api/config", (req, res) =>
   }),
 );
 app.use("/api/auth", authRouter);
-app.post(
+if (config.demo) app.post(
   "/api/controller/energy-update",
   rateLimit({
     windowMs: 60000,
@@ -63,6 +64,7 @@ app.post(
     res.status(result.duplicate ? 200 : 201).json(result);
   },
 );
+app.use("/api/admin/inventory", inventoryRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api", monitoringRouter);
 app.use("/api", (req, res) =>

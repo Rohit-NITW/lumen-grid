@@ -1,0 +1,170 @@
+import { JWT } from "google-auth-library";
+import { QueryTypes } from "sequelize";
+import { sequelize } from "../models/index.js";
+import { setTimeout as delay } from "node:timers/promises";
+
+function measurement(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null;
+}
+
+// Firmware appends one object per push key and timestamps it in Unix milliseconds.
+export function normalizeReading(record, deviceId) {
+  if (!record || record.deviceId !== deviceId) return null;
+  const ms = measurement(record.timestamp);
+  const date = ms === null ? null : new Date(ms);
+  return {
+    status: ["ON", "OFF"].includes(record.status) ? record.status : null,
+    amps: measurement(record.current),
+    recorded_at:
+      date && Number.isFinite(date.getTime()) ? date.toISOString() : null,
+    simulated: typeof record.simulated === "boolean" ? record.simulated : null,
+    meter: measurement(record.cumulative_kwh),
+    interval_kwh: measurement(record.interval_kwh),
+    volts: measurement(record.voltage),
+    watts: measurement(record.power_w),
+  };
+}
+
+export function firebaseReader() {
+  const url = new URL(process.env.FIREBASE_DATABASE_URL);
+  if (
+    url.protocol !== "https:" ||
+    !/\.(firebaseio\.com|firebasedatabase\.app)$/.test(url.hostname)
+  )
+    throw new Error(
+      "Set FIREBASE_DATABASE_URL to your HTTPS Realtime Database URL.",
+    );
+  const key = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON || "null");
+  if (!key?.client_email || !key?.private_key)
+    throw new Error(
+      "Set FIREBASE_SERVICE_ACCOUNT_JSON to the Firebase reader service account JSON.",
+    );
+  const client = new JWT({
+    email: key.client_email,
+    key: key.private_key,
+    scopes: [
+      "https://www.googleapis.com/auth/firebase.database",
+      "https://www.googleapis.com/auth/userinfo.email",
+    ],
+  });
+  return async (code, query) => {
+    // Legacy inventory can have IDs that are invalid Firebase keys.
+    if (/[.#$\[\]/\x00-\x1f\x7f]/.test(code)) return null;
+    const endpoint = new URL(
+      `/devices/${encodeURIComponent(code)}/readings.json`,
+      url,
+    );
+    for (const [name, value] of Object.entries(query))
+      endpoint.searchParams.set(name, JSON.stringify(value));
+    const headers = await client.getRequestHeaders();
+    const response = await fetch(endpoint, {
+      headers,
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok)
+      throw new Error(`Firebase read failed (HTTP ${response.status})`);
+    return response.json();
+  };
+}
+
+export async function syncBulb(bulb, read) {
+  const { id, bulb_code: code, cursor_key: cursor } = bulb;
+  const tail = await read(code, { orderBy: "$key", limitToLast: 1 });
+  let latest = null,
+    nextCursor = cursor;
+  const samples = new Map();
+  const capture = (key, record) => {
+    const r = normalizeReading(record, code);
+    if (r?.recorded_at) samples.set(key, r);
+    return r;
+  };
+  const [lastKey, value] = Object.entries(tail || {})[0] || [];
+  if (lastKey) {
+    latest = capture(lastKey, value);
+    if (lastKey !== cursor) {
+      const page = await read(code, {
+        orderBy: "$key",
+        ...(cursor ? { startAt: cursor } : {}),
+        limitToFirst: 501,
+      });
+      const keys = Object.keys(page || {}).sort();
+      for (const k of keys) capture(k, page[k]);
+      nextCursor = keys.at(-1) ?? cursor;
+    }
+  } else {
+    nextCursor = null;
+  }
+  await sequelize.transaction(async (transaction) => {
+    if (samples.size) {
+      const records = [...samples].map(([sample_key, r]) => ({
+        sample_key,
+        reading_timestamp: r.recorded_at,
+        meter: r.meter,
+        interval_kwh: r.interval_kwh,
+        reading: r,
+      }));
+      await sequelize.query(
+        `INSERT INTO firebase_samples (bulb_id, sample_key, reading_timestamp, meter, interval_kwh, reading)
+        SELECT $1, r.* FROM jsonb_to_recordset($2::jsonb) AS r(sample_key text, reading_timestamp timestamptz, meter numeric, interval_kwh numeric, reading jsonb)
+        ON CONFLICT (bulb_id, sample_key) DO UPDATE SET reading_timestamp=EXCLUDED.reading_timestamp,
+        meter=EXCLUDED.meter, interval_kwh=EXCLUDED.interval_kwh, reading=EXCLUDED.reading`,
+        { bind: [id, JSON.stringify(records)], transaction },
+      );
+    }
+    await sequelize.query(
+      `INSERT INTO firebase_devices (bulb_id, latest, cursor_key, checked_at, available)
+      VALUES ($1, $2::jsonb, $3, now(), true) ON CONFLICT (bulb_id) DO UPDATE SET
+      latest=EXCLUDED.latest, cursor_key=EXCLUDED.cursor_key, checked_at=now(), available=true`,
+      { bind: [id, latest && JSON.stringify(latest), nextCursor], transaction },
+    );
+  });
+}
+export function startFirebaseSync() {
+  const read = firebaseReader();
+  const controller = new AbortController();
+  const run = async () => {
+    while (!controller.signal.aborted) {
+      try {
+        const bulbs = await sequelize.query(
+          `SELECT b.id, b.bulb_code, d.cursor_key FROM bulbs b
+          LEFT JOIN firebase_devices d ON b.id=d.bulb_id WHERE b.is_active ORDER BY b.id`,
+          { type: QueryTypes.SELECT },
+        );
+        for (
+          let i = 0;
+          i < bulbs.length && !controller.signal.aborted;
+          i += 4
+        ) {
+          await Promise.all(
+            bulbs.slice(i, i + 4).map(async (bulb) => {
+              try {
+                await syncBulb(bulb, read);
+              } catch (error) {
+                console.warn(
+                  "Firebase read unavailable for",
+                  bulb.bulb_code,
+                  error.response?.status || error.code || error.name,
+                );
+                await sequelize.query(
+                  `INSERT INTO firebase_devices (bulb_id, checked_at, available)
+                VALUES ($1, now(), false) ON CONFLICT (bulb_id) DO UPDATE SET checked_at=now(), available=false`,
+                  { bind: [bulb.id] },
+                );
+              }
+            }),
+          );
+        }
+      } catch (e) {
+        console.error("Firebase synchronization failed:", e.name);
+      }
+      await delay(15000, null, { signal: controller.signal }).catch(() => {});
+    }
+  };
+  const done = run();
+  return async () => {
+    controller.abort();
+    await done;
+  };
+}

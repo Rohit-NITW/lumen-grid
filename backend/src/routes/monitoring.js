@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
-import { Op } from "sequelize";
+import { Op, QueryTypes } from "sequelize";
 import {
+  sequelize,
   Location,
   Division,
   Bulb,
@@ -10,7 +11,7 @@ import {
   ElectricityRate,
   User,
 } from "../models/index.js";
-import { authenticate, requireAdmin } from "../middleware/auth.js";
+import { authenticate, requireModerator } from "../middleware/auth.js";
 import { ApiError } from "../middleware/errors.js";
 import { idSchema, pagination, meta } from "../services/validation.js";
 import {
@@ -22,6 +23,7 @@ import {
   analytics,
   money,
 } from "../services/monitoring.js";
+import { config } from "../config/env.js";
 export const monitoringRouter = Router();
 monitoringRouter.use(authenticate);
 const mustFind = async (model, id, options) => {
@@ -78,6 +80,15 @@ monitoringRouter.get("/divisions/:divisionId/bulbs", listBulbs);
 monitoringRouter.get("/divisions/:divisionId/bulbs/:wattage", listBulbs);
 monitoringRouter.get("/bulbs/:id/status", async (req, res) => {
   const bulb = await mustFind(Bulb, req.params.id);
+  if (!config.demo) {
+    const [device] = await sequelize.query("SELECT latest, available FROM firebase_devices WHERE bulb_id=$1", {
+      bind: [bulb.id], type: QueryTypes.SELECT,
+    });
+    const latest = device?.available ? device.latest : null;
+    const rate = await currentRate();
+    return res.json({ bulb, latest: latest && { ...latest, units_consumed: latest.meter,
+      total_cost: money(latest.meter, rate.unit_cost) }, rate, unavailable: device?.available === false });
+  }
   const status = await BulbStatus.findOne({
     where: { bulb_id: bulb.id },
     order: [
@@ -102,6 +113,16 @@ monitoringRouter.get("/bulbs/:id/energy", async (req, res) => {
   const { page, limit, offset } = pagination(req.query),
     range = rangeFor(req.query),
     rate = await currentRate();
+  if (!config.demo) {
+    const where = `FROM firebase_samples s JOIN firebase_devices d USING (bulb_id)
+      LEFT JOIN firebase_energy e ON e.bulb_id=s.bulb_id AND e.id=s.sample_key
+      WHERE s.bulb_id=:id AND d.available AND d.latest IS NOT NULL AND s.reading_timestamp >= :start AND s.reading_timestamp < :end`;
+    const options = { replacements: { id: bulb.id, ...range, limit, offset }, type: QueryTypes.SELECT };
+    const [count] = await sequelize.query(`SELECT COUNT(*)::int AS total ${where}`, options);
+    const rows = await sequelize.query(`SELECT s.sample_key AS id, s.reading_timestamp, s.reading, e.raw_value, e.reading_type, e.energy_consumed ${where} ORDER BY s.reading_timestamp DESC, s.sample_key DESC LIMIT :limit OFFSET :offset`, options);
+    return res.json({ data: rows.map(r => ({ ...r, total_cost: money(r.energy_consumed, rate.unit_cost) })),
+      pagination: meta(page, limit, count.total), range, rate });
+  }
   const { rows, count } = await EnergyReading.findAndCountAll({
     where: {
       bulb_id: bulb.id,
@@ -127,7 +148,7 @@ monitoringRouter.get("/monitoring/summary", async (req, res) =>
 monitoringRouter.get("/electricity/rate", async (req, res) =>
   res.json(await currentRate()),
 );
-monitoringRouter.put("/electricity/rate", requireAdmin, async (req, res) => {
+monitoringRouter.put("/electricity/rate", requireModerator, async (req, res) => {
   const { unit_cost } = z
     .object({
       unit_cost: z
@@ -157,7 +178,7 @@ monitoringRouter.put("/electricity/rate", requireAdmin, async (req, res) => {
 });
 monitoringRouter.get(
   "/electricity/rate-history",
-  requireAdmin,
+  requireModerator,
   async (req, res) => {
     const { page, limit, offset } = pagination(req.query);
     const { rows, count } = await ElectricityRate.findAndCountAll({

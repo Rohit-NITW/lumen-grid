@@ -28,10 +28,14 @@ services:
       PORT: 4000
       NODE_ENV: ${NODE_ENV:-development}
       DEMO_MODE: ${DEMO_MODE:-false}
-      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@lumengrid.local}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-moderator@candela.example}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-DemoAdmin!2026}
-      SEED_USER_EMAIL: ${SEED_USER_EMAIL:-operator@lumengrid.local}
+      SEED_USER_EMAIL: ${SEED_USER_EMAIL:-admin@candela.example}
       SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:-DemoUser!2026}
+      FIREBASE_DATABASE_URL: ${FIREBASE_DATABASE_URL:-}
+      FIREBASE_SERVICE_ACCOUNT_JSON: ${FIREBASE_SERVICE_ACCOUNT_JSON:-}
+      MODERATOR_EMAIL: ${MODERATOR_EMAIL:-moderator@candela.example}
+      MODERATOR_PASSWORD: ${MODERATOR_PASSWORD:-}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       ADMIN_NAME: ${ADMIN_NAME:-System Administrator}
