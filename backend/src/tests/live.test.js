@@ -186,3 +186,20 @@ it("picks up a newly reporting bulb, preserves zero and hides readings after rem
   await connect(waiting);
   assert.equal((await getRows())[0].units_consumed, null);
 });
+
+it("estimates 5.1 seconds of ON time across IST midnight and excludes a long ON gap", async () => {
+  const midnight = Date.parse("2026-11-29T00:00:00+05:30");
+  const samples = [[-2000, "ON"], [400, "ON"], [3100, "OFF"], [50000, "ON"], [90000, "ON"]];
+  const bulb = (await moderator.post(inventory + "/bulbs").send({
+    division_id: division.id, bulb_name: "Timing fixture", bulb_code: "LG004", wattage: 30,
+  }).expect(201)).body;
+  devices.LG004 = Object.fromEntries(samples.map(([ms, status], index) => [
+    "sample" + index, { deviceId: "LG004", timestamp: midnight + ms, status },
+  ]));
+  await connect(bulb);
+  for (const [day, seconds] of [["2026-11-28", 2], ["2026-11-29", 3.1]]) {
+    const result = await admin.get(`/api/divisions/${division.id}/bulbs`)
+      .query({ from: day, to: day, search: "LG004" }).expect(200);
+    assert.ok(Math.abs(result.body.data[0].units_consumed - 30 * seconds / 3600000) < 1e-12);
+  }
+});

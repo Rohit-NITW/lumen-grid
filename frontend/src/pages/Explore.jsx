@@ -143,7 +143,7 @@ export function DivisionPage() {
       />
       <PageHeading
         title={data?.division_name || "Division"}
-        subtitle="Explore measured energy consumption by bulb wattage."
+        subtitle="Explore energy consumption by bulb wattage."
       />
       <Filters />
       <QueryState
@@ -246,13 +246,13 @@ function BulbDetail({ bulb, onClose }) {
               {status.data.latest?.simulated && <span className="demo-tag">Simulated reading</span>}
             </>}
             <span>
-              Lifetime measured:{" "}
+              Lifetime meter reading:{" "}
               <strong>
                 {number(status.data.latest?.units_consumed, 3)} {status.data.latest?.units_consumed != null && "kWh"}
               </strong>
             </span>
             <span>
-              Lifetime cost at current rate:{" "}
+              Meter total at current rate:{" "}
               <strong>{currency(status.data.latest?.total_cost)}</strong>
             </span>
           </div>
@@ -284,7 +284,7 @@ function BulbDetail({ bulb, onClose }) {
                       {r.reading_type?.toLowerCase()}
                     </span>
                   </td>
-                  <td>{number(r.energy_consumed, 3)}</td>
+                  <td>{number(r.energy_consumed, 8)}</td>
                   <td>{currency(r.total_cost)}</td>
                 </tr>
               ))}
@@ -297,8 +297,7 @@ function BulbDetail({ bulb, onClose }) {
         <Pagination meta={energy.data?.pagination} onPage={setPage} />
       </QueryState>
       <p className="helper">
-        The first cumulative reading is a baseline and adds 0 kWh. Costs use the
-        current rate.
+        Status-based estimates use rated watts × observed ON hours ÷ 1,000. ON gaps over 10 seconds are unknown and excluded. Costs use the current rate.
       </p>
     </Modal>
   );
@@ -379,7 +378,7 @@ export function BulbsPage() {
       />
       <PageHeading
         title={`${wattage}W bulb monitoring`}
-        subtitle={`${data?.division_name || "Lighting division"} · Individual light points and measured energy`}
+        subtitle={`${data?.division_name || "Lighting division"} · Individual light points and energy consumption`}
       >
         <Button variant="secondary" onClick={refresh}>
           <RefreshCw size={15} />
@@ -466,7 +465,7 @@ export function BulbsPage() {
                     </td>
                     {!config?.demo && <td className="numeric">{number(b.reading?.amps, 3)}</td>}
                     <td className="numeric">
-                      {number(b.units_consumed, 3)} {b.units_consumed != null && <small>kWh</small>}
+                      {number(b.units_consumed, 6)} {b.units_consumed != null && <small>kWh</small>}
                     </td>
                     <td className="numeric">{currency(b.total_cost)}</td>
                     <td className="timestamp">
@@ -490,8 +489,7 @@ export function BulbsPage() {
       </section>
       <div className="monitoring-note">
         <Radio size={15} />
-        Status refreshes every 30 seconds. Consumption and costs reflect the
-        selected dates.
+        Status refreshes every 30 seconds. Energy and cost include estimates from rated wattage and reported ON time.
       </div>
       {selected && (
         <BulbDetail bulb={selected} onClose={() => setSelected(null)} />

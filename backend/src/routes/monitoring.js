@@ -115,7 +115,7 @@ monitoringRouter.get("/bulbs/:id/energy", async (req, res) => {
     rate = await currentRate();
   if (!config.demo) {
     const where = `FROM firebase_samples s JOIN firebase_devices d USING (bulb_id)
-      LEFT JOIN firebase_energy e ON e.bulb_id=s.bulb_id AND e.id=s.sample_key
+      LEFT JOIN firebase_history_energy e ON e.bulb_id=s.bulb_id AND e.id=s.sample_key
       WHERE s.bulb_id=:id AND d.available AND d.latest IS NOT NULL AND s.reading_timestamp >= :start AND s.reading_timestamp < :end`;
     const options = { replacements: { id: bulb.id, ...range, limit, offset }, type: QueryTypes.SELECT };
     const [count] = await sequelize.query(`SELECT COUNT(*)::int AS total ${where}`, options);

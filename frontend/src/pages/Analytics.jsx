@@ -28,7 +28,7 @@ export default function Analytics() {
       <PageHeading
         eyebrow="MEASURE. UNDERSTAND. OPTIMIZE."
         title="Energy analytics"
-        subtitle="Turn measured consumption into a clearer picture of your network."
+        subtitle="Consumption includes rated-power estimates for bulbs reporting ON/OFF status. ON gaps over 10 seconds are excluded."
       >
         <span className="analysis-badge">
           <ChartNoAxesCombined size={17} />
@@ -83,7 +83,7 @@ export default function Analytics() {
                 <div className="panel-heading">
                   <div>
                     <h2>Daily energy consumption</h2>
-                    <p>Measured kWh over the selected period</p>
+                    <p>Recorded and estimated kWh over the selected period</p>
                   </div>
                   <span className="chart-unit">kWh</span>
                 </div>
@@ -130,7 +130,7 @@ export default function Analytics() {
                 <div className="panel-heading">
                   <div>
                     <h2>Consumption by wattage</h2>
-                    <p>Measured energy across wattage categories</p>
+                    <p>Energy across wattage categories</p>
                   </div>
                 </div>
                 <ConsumptionBar data={query.data.wattages} />

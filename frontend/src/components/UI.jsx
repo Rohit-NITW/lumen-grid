@@ -434,7 +434,7 @@ export function Metrics({ summary: s }) {
       value: number(s.units_consumed, 2),
       unit: "kWh",
       icon: Zap,
-      note: "Measured consumption",
+      note: "Includes rated-power estimates",
       tone: "blue",
     },
     {

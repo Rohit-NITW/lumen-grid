@@ -109,7 +109,7 @@ export default function Dashboard({ locationsOnly = false }) {
                     <div className="panel-heading">
                       <div>
                         <h2>Energy consumption</h2>
-                        <p>Daily measured consumption across all locations</p>
+                        <p>Daily energy consumption across all locations</p>
                       </div>
                       <span className="legend-tag">
                         <i />

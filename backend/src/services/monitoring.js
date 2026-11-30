@@ -63,7 +63,7 @@ export async function currentRate() {
   return { ...rate.toJSON(), unit_cost: Number(rate.unit_cost) };
 }
 // Pre-aggregate both one-to-many histories before joining to bulbs to avoid multiplying consumption.
-export const energySource = config.demo ? "energy_readings" : "firebase_energy";
+export const energySource = config.demo ? "energy_readings" : "firebase_report_energy";
 const latestStatus = config.demo
   ? `SELECT DISTINCT ON (bulb_id) bulb_id, status, recorded_at, NULL::jsonb AS reading, true AS available
      FROM bulb_status ORDER BY bulb_id, recorded_at DESC, id DESC`
