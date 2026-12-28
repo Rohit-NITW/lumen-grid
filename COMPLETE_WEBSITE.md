@@ -1,5 +1,7 @@
 # Candela Technologies • complete website
 
+For the current platform features and review workflow, use the [Stage 2 platform guide](PLATFORM_GUIDE.md). This document records the original single-channel portal integration.
+
 The admin and moderator enter through the existing Candela portal. Dashboard, locations, divisions, bulbs, tariff and access requests use the original navigation. LG001 adds a Gateway & CT page for its single CT1 and RLY1 channel. It uses the same signed-in session.
 
 ## Start the local review
@@ -14,12 +16,12 @@ npm run build
 npm run review
 ```
 
-The launcher starts the local Firebase emulators, PostgreSQL, virtual gateway and portal. Leave that terminal open during the review. A fresh workspace gets two calibrated sample profiles, about six hours of waveform history, legacy readings and new simulated samples. Review storage persists under `.data/complete-review`. Service addresses, prerequisites, a read-only smoke check and restart instructions are in the [local review guide](scripts/review/README.md).
+The launcher starts the local Firebase emulators, PostgreSQL, virtual gateway and portal. Leave that terminal open during the review. A fresh workspace gets two calibrated sample profiles, about six hours of waveform history, legacy readings and new simulated samples. Review storage persists under `.data/platform-review`. Service addresses, prerequisites, a read-only smoke check and restart instructions are in the [local review guide](scripts/review/README.md).
 
 | Open locally | Email | Local password |
 | --- | --- | --- |
-| [Moderator login](http://localhost:4383/moderator/login) | moderator@candela.example | CandelaReview!2026 |
-| [Admin login](http://localhost:4383/login) | admin@candela.example | CandelaReview!2026 |
+| [Moderator login](http://localhost:4384/moderator/login) | moderator@candela.example | CandelaReview!2026 |
+| [Admin login](http://localhost:4384/login) | admin@candela.example | CandelaReview!2026 |
 
 ## Walk through the site
 

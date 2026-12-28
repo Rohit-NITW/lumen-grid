@@ -1,3 +1,5 @@
+import CircuitGuide from "../components/CircuitGuide";
+import { useParams } from "react-router-dom";
 import { useState } from "react";
 import {
   Activity,
@@ -28,8 +30,9 @@ import {
   Status,
 } from "../components/UI";
 import "./gateway.css";
+import ElectricalHistory from "../components/ElectricalHistory";
+import RelaySlider from "../components/RelaySlider";
 
-const endpoint = "/stage2/LG001";
 const clockFormat = new Intl.DateTimeFormat("en-IN", {
   timeZone: "Asia/Kolkata",
   hour: "2-digit",
@@ -62,6 +65,113 @@ function Stat({ label, value, detail, icon: Icon }) {
       <strong>{value}</strong>
       <small>{detail}</small>
     </div>
+  );
+}
+
+function CaptureSettings({ capture, canOperate, busy, perform }) {
+  const request = capture?.requested,
+    report = capture?.reported;
+  const [normal, setNormal] = useState(
+    request?.normalSeconds || report?.normalSeconds || 30,
+  );
+  const [fast, setFast] = useState(request?.diagnosticSeconds || 5);
+  const [duration, setDuration] = useState(0);
+  return (
+    <section className="panel gateway-section">
+      <div className="panel-heading">
+        <h2>CT reporting and diagnostics</h2>
+      </div>
+      <div className="gateway-section-body">
+        <p>
+          Each ADC window contains 400 samples at 2 kHz. Change the interval
+          between windows, or request faster reporting for a timed diagnostic
+          session.
+        </p>
+        <dl className="gateway-definitions">
+          <div>
+            <dt>Controller confirmation</dt>
+            <dd>
+              {request
+                ? report?.version === request.version
+                  ? "Settings received"
+                  : "Waiting for controller confirmation"
+                : report
+                  ? "Controller default"
+                  : "Awaiting diagnostic heartbeat"}
+            </dd>
+          </div>
+          <div>
+            <dt>Reported interval</dt>
+            <dd>{report ? report.effectiveSeconds + " seconds" : "—"}</dd>
+          </div>
+          <div>
+            <dt>Pending windows / capacity</dt>
+            <dd>{report ? report.queued + " / 128" : "—"}</dd>
+          </div>
+          <div>
+            <dt>Dropped / invalid windows since boot</dt>
+            <dd>
+              {report ? report.dropped + " / " + report.invalidWindows : "—"}
+            </dd>
+          </div>
+        </dl>
+        {canOperate && (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              perform("capture", {
+                normalSeconds: Number(normal),
+                diagnosticSeconds: Number(fast),
+                minutes: Number(duration),
+              });
+            }}
+          >
+            <div className="gateway-steps">
+              <label className="gateway-field">
+                Normal interval (seconds)
+                <input
+                  required
+                  type="number"
+                  min="5"
+                  max="60"
+                  value={normal}
+                  onChange={(e) => setNormal(e.target.value)}
+                />
+              </label>
+              <label className="gateway-field">
+                Diagnostic interval (seconds)
+                <input
+                  required
+                  type="number"
+                  min="2"
+                  max="10"
+                  value={fast}
+                  onChange={(e) => setFast(e.target.value)}
+                />
+              </label>
+              <label className="gateway-field">
+                Diagnostic duration (minutes)
+                <input
+                  required
+                  type="number"
+                  min="0"
+                  max="10"
+                  value={duration}
+                  onChange={(e) => setDuration(e.target.value)}
+                />
+              </label>
+            </div>
+            <small className="block-muted">
+              Choose zero minutes to return to the normal interval. A timed
+              request expires even if the gateway disconnects.
+            </small>
+            <Button type="submit" disabled={busy}>
+              Apply reporting settings
+            </Button>
+          </form>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -152,6 +262,13 @@ function SignalChart({ trend, samples = [], sampleRate, rows = [] }) {
   );
 }
 
+function snapshotConnection(ready, data) {
+  return data.maintenance?.locked
+    ? "Maintenance lock active"
+    : ready
+      ? "Controller and relay connected"
+      : "Waiting for a compatible controller";
+}
 function Calibration({ data, canOperate, review, busy, perform }) {
   const [reference, setReference] = useState("");
   const [selected, setSelected] = useState("");
@@ -159,8 +276,19 @@ function Calibration({ data, canOperate, review, busy, perform }) {
   const { session, profile, gateway, versions = [] } = data;
   const activeVersion = data.activeVersion || profile?.session;
   const running = session?.status === "running";
+  const { advanced } = useApp();
+  const [method, setMethod] = useState("guided"),
+    [sampleSeconds, setSamples] = useState(60),
+    [settle, setSettle] = useState(5);
+  const [conversion, setConversion] = useState("reference"),
+    [hardwareScale, setHardwareScale] = useState({});
+  const physical =
+    !!data.capabilities?.physical && !!data.capabilities?.canSwitch;
+  const mode = physical ? method : "observed";
   const ready =
-    gateway.online && gateway.mode === "TEST" && gateway.output === "DISABLED";
+    !data.maintenance?.locked &&
+    gateway.online &&
+    (physical || (gateway.mode === "TEST" && gateway.output === "DISABLED"));
   const onCount = session?.on?.length || 0,
     offCount = session?.off?.length || 0;
   const version = versions.some((v) => v.version === selected)
@@ -180,18 +308,68 @@ function Calibration({ data, canOperate, review, busy, perform }) {
       return;
     }
     setInputError("");
-    const message = review
-      ? "Start three OFF/ON cycles using the virtual bench load?"
-      : "Begin CT-only calibration on a safely and independently switched bench load? Confirm you can observe each OFF and ON condition.";
-    if (window.confirm(message))
-      perform("start", {
-        mode: "observed",
-        confirmBench: true,
-        reference: amps,
-      });
+    const affected = (data.bulbs || [])
+      .map((b) => b.bulb_name + " (" + b.bulb_code + ")")
+      .join(", ");
+    const prompt = physical
+      ? "Start " +
+        mode +
+        " physical calibration on " +
+        affected +
+        "? Three OFF/ON cycles end with ON."
+      : review
+        ? "Start three OFF/ON cycles using the virtual bench load?"
+        : "Begin CT-only calibration with an independently switched bench load? Observe each OFF and ON condition.";
+    if (!window.confirm(prompt)) return;
+    let scale;
+    if (conversion === "profile") scale = { method: "profile", version };
+    if (conversion === "hardware") {
+      const keys = [
+        "ctRatio",
+        "burdenOhms",
+        "voltsPerCount",
+        "gain",
+        "correction",
+      ];
+      if (
+        keys.some((k) => !(Number(hardwareScale[k]) > 0)) ||
+        !window.confirm(
+          "Confirm these instrument parameters were verified for this exact sensor and ADC channel.",
+        )
+      ) {
+        setInputError("Enter and verify every sensor parameter.");
+        return;
+      }
+      scale = {
+        method: "hardware",
+        verified: true,
+        ...Object.fromEntries(keys.map((k) => [k, Number(hardwareScale[k])])),
+      };
+    }
+    perform("start", {
+      mode,
+      reviewProfile: true,
+      ...(review && method === "virtual-auto" ? { reviewAuto: true } : {}),
+      reference: scale ? null : amps,
+      scale,
+      confirmBench: true,
+      ...(physical
+        ? {
+            groupVersion: data.group.version,
+            confirmAffected: true,
+            confirmAutomatic: method === "automatic" ? true : undefined,
+            sampleSeconds: Number(sampleSeconds),
+            stabilizationSeconds: Number(settle),
+          }
+        : {}),
+    });
   }
   function collect() {
     const state = session.expect;
+    if (session.mode === "guided") {
+      perform("collect", {});
+      return;
+    }
     const message = review
       ? "Set the virtual load " + state + " and collect its waveform?"
       : "Confirm that you independently switched and observed the load " +
@@ -205,7 +383,9 @@ function Calibration({ data, canOperate, review, busy, perform }) {
       <div className="panel-heading">
         <div>
           <h2>CT calibration</h2>
-          <p>Three OFF/ON cycles · independent bench load</p>
+          <p>
+            Three OFF/ON cycles · {data.group?.name || "Independent bench load"}
+          </p>
         </div>
         <span className="wattage-pill">
           {session?.status ||
@@ -213,6 +393,11 @@ function Calibration({ data, canOperate, review, busy, perform }) {
         </span>
       </div>
       <div className="gateway-section-body">
+        <p className="gateway-help">
+          {snapshotConnection(ready, data)} · {(data.bulbs || []).length}{" "}
+          connected lights · {quantity(data.group?.installed_watts, 0, "W")}
+        </p>
+        {!advanced && <CircuitGuide focus="Current sensor" />}
         <ol aria-label="Calibration capture progress" className="gateway-steps">
           {[0, 1, 2].map((cycle) => (
             <li key={cycle}>
@@ -237,12 +422,51 @@ function Calibration({ data, canOperate, review, busy, perform }) {
               " waveform · " +
               (offCount + onCount) +
               " of 6 captured."
-            : session?.status === "complete"
-              ? "All six captures completed. The calibration profile is saved."
-              : profile
-                ? "A saved calibration profile is active."
-                : "No active calibration profile."}
+            : session?.status === "review"
+              ? "Three OFF/ON cycles completed."
+              : session?.status === "complete"
+                ? "All six captures completed. The calibration profile is saved."
+                : profile
+                  ? "A saved calibration profile is active."
+                  : "No active calibration profile."}
         </p>
+        {session?.status === "review" && (
+          <div className="notice calibration-review">
+            <strong>Six captures passed. Review your result.</strong>
+            <p>
+              OFF and ON were distinct in all three cycles.{" "}
+              {session.candidate?.referenceAmps
+                ? "Reference current: " +
+                  session.candidate.referenceAmps +
+                  " A."
+                : "This profile detects ON and OFF in relative units."}
+            </p>
+            {advanced && (
+              <p>
+                OFF threshold {number(session.candidate?.offThreshold, 2)} · ON
+                threshold {number(session.candidate?.onThreshold, 2)} ADC
+                counts.
+              </p>
+            )}
+            {canOperate && (
+              <div className="gateway-actions">
+                <Button
+                  disabled={busy}
+                  onClick={() => perform("accept", { sessionId: session.id })}
+                >
+                  Save calibration profile
+                </Button>
+                <Button
+                  disabled={busy}
+                  variant="secondary"
+                  onClick={() => perform("discard", { sessionId: session.id })}
+                >
+                  Discard result
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
         {session?.message && (
           <p role="status" className="gateway-info">
             {session.message}
@@ -252,9 +476,110 @@ function Calibration({ data, canOperate, review, busy, perform }) {
           <>
             <p className="gateway-help">
               {review
-                ? "Select Collect waveform and confirm each requested state. The virtual load follows your confirmation."
+                ? "Choose guided captures or let the simulator run three cycles. The virtual load supplies the readings."
                 : "Independently switch the bench load and confirm each requested state. Keep it stable until the capture completes."}
             </p>
+            {review && (
+              <label className="gateway-field">
+                Simulation method
+                <select
+                  value={method}
+                  disabled={running}
+                  onChange={(e) => setMethod(e.target.value)}
+                >
+                  <option value="guided">Guide me through six captures</option>
+                  <option value="virtual-auto">
+                    Run all three simulated cycles
+                  </option>
+                </select>
+              </label>
+            )}
+            {physical && (
+              <label className="gateway-field">
+                Switching method
+                <select
+                  disabled={running}
+                  value={method}
+                  onChange={(e) => setMethod(e.target.value)}
+                >
+                  <option value="guided">Guide me through each switch</option>
+                  <option disabled={!data.automaticAllowed} value="automatic">
+                    Automatic · three physical cycles
+                  </option>
+                </select>
+              </label>
+            )}
+            {physical && advanced && (
+              <div className="gateway-actions">
+                <label>
+                  Sampling seconds
+                  <input
+                    type="number"
+                    min={5}
+                    max={120}
+                    value={sampleSeconds}
+                    onChange={(e) => setSamples(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Settling seconds
+                  <input
+                    type="number"
+                    min={2}
+                    max={60}
+                    value={settle}
+                    onChange={(e) => setSettle(e.target.value)}
+                  />
+                </label>
+              </div>
+            )}
+            {advanced && (
+              <label className="gateway-field">
+                Current conversion
+                <select
+                  disabled={running}
+                  value={conversion}
+                  onChange={(e) => setConversion(e.target.value)}
+                >
+                  <option value="reference">
+                    Reference meter or relative detection
+                  </option>
+                  <option disabled={!version} value="profile">
+                    Use selected saved channel profile
+                  </option>
+                  <option value="hardware">
+                    Verified instrumentation parameters
+                  </option>
+                </select>
+              </label>
+            )}
+            {advanced && conversion === "hardware" && (
+              <div className="gateway-steps">
+                {Object.entries({
+                  ctRatio: "CT primary / secondary ratio",
+                  burdenOhms: "Burden resistance (Ω)",
+                  voltsPerCount: "ADC volts per count",
+                  gain: "Signal conditioning gain",
+                  correction: "Sensor correction factor",
+                }).map(([key, label]) => (
+                  <label className="gateway-field" key={key}>
+                    {label}
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={hardwareScale[key] || ""}
+                      onChange={(e) =>
+                        setHardwareScale({
+                          ...hardwareScale,
+                          [key]: e.target.value,
+                        })
+                      }
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
             <label className="gateway-field">
               Measured reference current (A, optional)
               <input
@@ -264,23 +589,45 @@ function Calibration({ data, canOperate, review, busy, perform }) {
                 placeholder="Meter reading"
                 value={reference}
                 onChange={(event) => setReference(event.target.value)}
-                disabled={busy || running}
+                disabled={busy || running || conversion !== "reference"}
               />
             </label>
             <div className="gateway-actions">
-              {!running && (
+              {!running && session?.status !== "review" && (
                 <Button onClick={start} disabled={busy || !ready}>
                   Start calibration
                 </Button>
               )}
-              {running && session.mode === "observed" && (
-                <Button
-                  onClick={collect}
-                  disabled={busy || !!session.armed || !ready}
-                >
-                  Collect waveform
-                </Button>
-              )}
+              {running &&
+                session.mode === "guided" &&
+                gateway.output !== session.expect && (
+                  <Button
+                    disabled={busy || !ready || gateway.pending}
+                    onClick={() =>
+                      perform("relay", {
+                        state: session.expect,
+                        calibrationStep: true,
+                        expectedMode: "LIVE",
+                        groupVersion: data.group.version,
+                        confirmAffected: true,
+                      })
+                    }
+                  >
+                    Turn {session.expect} for calibration
+                  </Button>
+                )}
+              {running &&
+                !session.reviewAuto &&
+                (session.mode === "observed" ||
+                  (session.mode === "guided" &&
+                    gateway.output === session.expect)) && (
+                  <Button
+                    onClick={collect}
+                    disabled={busy || !!session.armed || !ready}
+                  >
+                    Collect waveform
+                  </Button>
+                )}
               {running && (
                 <Button
                   variant="secondary"
@@ -293,8 +640,9 @@ function Calibration({ data, canOperate, review, busy, perform }) {
             </div>
             {!ready && (
               <p className="gateway-help">
-                CT-only calibration requires a fresh TEST heartbeat with relay
-                output disabled.
+                {data.maintenance?.locked
+                  ? "Calibration is on hold while the maintenance lock is active."
+                  : "Waiting for a fresh gateway heartbeat in the selected calibration mode."}
               </p>
             )}
             {inputError && (
@@ -315,6 +663,33 @@ function Calibration({ data, canOperate, review, busy, perform }) {
             </p>
           ) : (
             <p>No profile has been saved yet.</p>
+          )}
+          {advanced && profile?.statistics && (
+            <dl className="gateway-definitions">
+              <div>
+                <dt>Calibration quality</dt>
+                <dd>{profile.statistics.quality}</dd>
+              </div>
+              <div>
+                <dt>Mean OFF / ON RMS</dt>
+                <dd>
+                  {quantity(profile.statistics.meanOff, 2, "counts")} /{" "}
+                  {quantity(profile.statistics.meanOn, 2, "counts")}
+                </dd>
+              </div>
+              <div>
+                <dt>Separation between bands</dt>
+                <dd>{quantity(profile.statistics.separation, 2, "counts")}</dd>
+              </div>
+              <div>
+                <dt>Current conversion</dt>
+                <dd>
+                  {profile.amperesPerCount > 0
+                    ? quantity(profile.amperesPerCount, 6, "A/count")
+                    : "Relative load detection"}
+                </dd>
+              </div>
+            </dl>
           )}
           {captures.length > 0 && (
             <details>
@@ -371,7 +746,7 @@ function Calibration({ data, canOperate, review, busy, perform }) {
   );
 }
 
-function History() {
+function History({ endpoint }) {
   const [cursors, setCursors] = useState([null]);
   const cursor = cursors.at(-1);
   const history = useQuery(
@@ -469,7 +844,16 @@ function History() {
 }
 
 export default function Gateway() {
-  const { config, user, refresh } = useApp();
+  const { device = "LG001", relay = "RLY1", ct = "CT1" } = useParams();
+  const legacy = device === "LG001" && relay === "RLY1" && ct === "CT1";
+  const endpoint = legacy
+    ? "/stage2/LG001"
+    : "/stage2/channels/" +
+      [device, relay, ct].map(encodeURIComponent).join("/");
+  return <ChannelGateway key={endpoint} {...{ device, relay, ct, endpoint }} />;
+}
+function ChannelGateway({ device, relay, ct, endpoint }) {
+  const { config, advanced, refresh } = useApp();
   const overview = useQuery(
     config?.stage2_enabled ? endpoint : null,
     {},
@@ -514,8 +898,7 @@ export default function Gateway() {
   const { gateway, session, rows, energy, capabilities } = data;
   const current = rows[0],
     location = division.data?.location;
-  const canOperate =
-    user.role === "MODERATOR" && capabilities?.canOperate === true;
+  const canOperate = capabilities?.canSwitch === true;
   const unavailable = busy || overview.loading || !!overview.error;
   const ready =
     gateway.online && gateway.mode === "TEST" && gateway.output === "DISABLED";
@@ -536,13 +919,15 @@ export default function Gateway() {
       name: bulb.wattage + "W bulbs",
       href: "/divisions/" + bulb.division_id + "/bulbs/" + bulb.wattage,
     });
-  crumbs.push({ name: "LG001" });
+  crumbs.push({ name: device });
   return (
     <div className="gateway-page">
       <Breadcrumbs items={crumbs} />
       <PageHeading
         title="Gateway & CT"
-        subtitle={(bulb?.bulb_name || "LG001") + " · LG001 / RLY1 / CT1"}
+        subtitle={
+          (bulb?.bulb_name || device) + " · " + [device, relay, ct].join(" / ")
+        }
       >
         <Button variant="secondary" onClick={refresh}>
           <RefreshCw size={15} />
@@ -553,8 +938,7 @@ export default function Gateway() {
         <div className="notice">
           <Radio size={17} />
           <span>
-            <strong>Local simulation.</strong> A virtual gateway supplies the
-            waveforms and acknowledges relay tests.
+            <strong>Local simulation.</strong> An acknowledged TEST request changes the virtual lamp. Its next CT waveform reflects that state. The relay output stays disabled.
           </span>
         </div>
       )}
@@ -597,7 +981,7 @@ export default function Gateway() {
           value={quantity(current?.amps, 4, "A")}
           detail={
             Number.isFinite(current?.amps)
-              ? "Using the saved reference current"
+              ? "Using the active current calibration"
               : data.profile?.referenceAmps == null
                 ? "No measured reference current saved"
                 : "Awaiting a valid calibrated capture"
@@ -610,13 +994,23 @@ export default function Gateway() {
           detail="DC offset removed"
         />
       </div>
-      <div className="gateway-grid">
-        <SignalChart
-          samples={data.raw?.samples}
-          sampleRate={data.raw?.sampleRateHz}
+      {advanced && (
+        <div className="gateway-grid">
+          <SignalChart
+            samples={data.raw?.samples}
+            sampleRate={data.raw?.sampleRateHz}
+          />
+          <SignalChart trend rows={rows} />
+        </div>
+      )}
+      {advanced && (
+        <CaptureSettings
+          capture={data.capture}
+          canOperate={capabilities?.canCalibrate}
+          busy={unavailable}
+          perform={perform}
         />
-        <SignalChart trend rows={rows} />
-      </div>
+      )}
       {actionError && (
         <div role="alert" className="form-error">
           {actionError}
@@ -625,7 +1019,7 @@ export default function Gateway() {
       <div className="gateway-grid gateway-control-grid">
         <Calibration
           data={data}
-          canOperate={canOperate}
+          canOperate={capabilities?.canCalibrate}
           review={review}
           busy={unavailable}
           perform={perform}
@@ -635,7 +1029,9 @@ export default function Gateway() {
             <div className="panel-heading">
               <div>
                 <h2>Relay channel</h2>
-                <p>RLY1 · {gateway.mode || "Unknown mode"}</p>
+                <p>
+                  {relay} · {gateway.mode || "Unknown mode"}
+                </p>
               </div>
               <Radio size={18} />
             </div>
@@ -678,34 +1074,70 @@ export default function Gateway() {
                   </div>
                 )}
               </dl>
+              {data.maintenance?.locked && (
+                <p role="status">
+                  Maintenance lock active · {data.maintenance.reason}
+                </p>
+              )}
               {canOperate ? (
-                <>
-                  <div className="gateway-actions">
-                    {["ON", "OFF"].map((state) => (
-                      <Button
-                        variant="secondary"
-                        key={state}
-                        disabled={
-                          unavailable ||
-                          !ready ||
-                          gateway.pending ||
-                          session?.status === "running"
-                        }
-                        onClick={() => perform("relay", { state })}
-                      >
-                        Test {state} command
-                      </Button>
-                    ))}
-                  </div>
-                  <p className="gateway-help">
-                    TEST commands request an acknowledgement with physical
-                    output disabled.
-                  </p>
-                </>
+                <RelaySlider
+                  data={data}
+                  disabled={unavailable || session?.status === "running"}
+                  perform={perform}
+                />
               ) : (
+                <p className="gateway-help">Read-only relay access.</p>
+              )}
+              {data.bulbs?.length > 0 && (
+                <details>
+                  <summary>{data.bulbs.length} connected lights</summary>
+                  <ul>
+                    {data.bulbs.map((b) => (
+                      <li key={b.id}>
+                        {b.bulb_name} · {b.bulb_code} · {b.wattage} W
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+              {data.load && (
+                <dl className="gateway-details">
+                  <div>
+                    <dt>Healthy group current</dt>
+                    <dd>{quantity(data.load.healthyAmps, 3, "A")}</dd>
+                  </div>
+                  <div>
+                    <dt>Expected current</dt>
+                    <dd>{quantity(data.load.expectedAmps, 3, "A")}</dd>
+                  </div>
+                  <div>
+                    <dt>Estimated working / failed lights</dt>
+                    <dd>
+                      {data.load.estimatedOperating ?? "—"} /{" "}
+                      {data.load.estimatedFailed ?? "—"}
+                    </dd>
+                  </div>
+                  {advanced && (
+                    <>
+                      <div>
+                        <dt>Calibrated average / present average per light</dt>
+                        <dd>
+                          {quantity(data.load.calibratedAverage, 3, "A")} /{" "}
+                          {quantity(data.load.presentAverage, 3, "A")}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Current deviation</dt>
+                        <dd>{quantity(data.load.deviation, 3, "A")}</dd>
+                      </div>
+                    </>
+                  )}
+                </dl>
+              )}
+              {data.load?.count > 1 && (
                 <p className="gateway-help">
-                  Read-only access. Assigned moderators can run relay tests and
-                  calibration.
+                  One sensor measures this whole group. Estimated counts apply
+                  to comparable lights with a calibrated baseline.
                 </p>
               )}
             </div>
@@ -763,7 +1195,13 @@ export default function Gateway() {
           </section>
         </div>
       </div>
-      <History />
+      <section id="electrical-history">
+        <ElectricalHistory
+          deviceId={[device, relay, ct].join("-")}
+          endpoint={endpoint}
+        />
+      </section>
+      <History endpoint={endpoint} />
     </div>
   );
 }

@@ -10,10 +10,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("current", type=Path, help="private JSON backup of the currently published rules")
     parser.add_argument("output", type=Path, help="new filename for review")
+    parser.add_argument("--platform-rules", type=Path, default=Path(__file__).with_name("database.rules.json"), help="Stage 2 rules or the candidate generated for additional enrolled channels")
     args = parser.parse_args()
     try:
         current = json.loads(args.current.read_text(encoding="utf-8-sig"))
-        addition = json.loads(Path(__file__).with_name("database.rules.json").read_text())["rules"]
+        addition = json.loads(args.platform_rules.read_text())["rules"]
         rules = current["rules"]
         if not isinstance(rules, dict):
             raise ValueError("Expected an object under rules")

@@ -1,5 +1,7 @@
 # Candela Technologies
 
+Start with the [Stage 2 platform guide](PLATFORM_GUIDE.md) for the integrated Candela website, local simulation, commissioning and staging checklist. The [acceptance report](PLATFORM_VERIFICATION.md) records the scope of validation.
+
 A lighting dashboard for a campus or facilities team. An approved admin monitors bulbs and consumption. A moderator reviews admin registrations, creates inventory, and edits the electricity unit cost.
 
 Open [the complete website guide](COMPLETE_WEBSITE.md) for the native LG001 page, local simulated review, calibration, estimated energy and Stage 2 hosting instructions.

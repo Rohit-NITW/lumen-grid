@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 const { chromium } = createRequire(
   new URL("../../stage2/Website/tests/package.json", import.meta.url),
 )("playwright-core");
-const base = "http://localhost:4383";
+const base = "http://localhost:4384";
 const config = await (await fetch(base + "/api/config")).json();
 assert.equal(
   config.stage2_local_review,
@@ -33,10 +33,7 @@ async function login(moderator) {
     moderator ? "moderator@candela.example" : "admin@candela.example",
   );
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page
-    .getByRole("navigation")
-    .getByRole("link", { name: "Locations", exact: true })
-    .waitFor();
+  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
   return { context, page, errors };
 }
 const snap = async (page) =>
@@ -60,17 +57,20 @@ async function action(page, button, route, dialog = false) {
 try {
   const mod = await login(true);
   const { page } = mod;
-  await page
-    .getByRole("navigation")
-    .getByRole("link", { name: "Locations", exact: true })
-    .click();
+  await page.goto(base + "/settings");
+  await page.getByLabel("View", { exact: true }).selectOption("advanced");
+  await page.goto(base + "/locations");
   await page.locator(".location-card").filter({ hasText: "NITW" }).click();
   await page
     .locator(".division-card")
     .filter({ hasText: "Administrative Block" })
     .click();
   await page.locator(".wattage-card").filter({ hasText: "30W" }).click();
-  await page.getByRole("button", { name: "LG001" }).click();
+  await page.getByRole("link", { name: "LG001", exact: true }).click();
+  await page.getByRole("heading", { name: "Consumption summary" }).waitFor();
+  await page
+    .getByRole("button", { name: "Report history", exact: true })
+    .click();
   const modal = page.getByRole("dialog", {
     name: "LG001 · Device report history",
   });
@@ -111,6 +111,11 @@ try {
     );
     console.log("Submitted observed " + expected + " capture " + (i + 1));
   }
+  await action(
+    page,
+    page.getByRole("button", { name: "Save calibration profile" }),
+    "accept",
+  );
   await page
     .getByText(
       "All six captures completed. The calibration profile is saved.",
@@ -159,9 +164,12 @@ try {
   }
   for (const state of ["ON", "OFF"]) {
     const initial = (await snap(page)).gateway.commandId;
+    await page
+      .getByRole("slider", { name: "Test relay switch" })
+      .press(state === "ON" ? "End" : "Home");
     await action(
       page,
-      page.getByRole("button", { name: "Test " + state + " command" }),
+      page.getByRole("button", { name: "Confirm " + state }),
       "relay",
     );
     await page.waitForFunction(
@@ -216,9 +224,11 @@ try {
   const admin = await login(false);
   await admin.page
     .getByRole("navigation")
-    .getByRole("link", { name: "Gateway & CT" })
+    .getByRole("link", { name: "Calibration", exact: true })
     .click();
-  await admin.page.getByText("Read-only access.", { exact: false }).waitFor();
+  await admin.page
+    .getByText("Read-only relay access.", { exact: false })
+    .waitFor();
   assert.equal(
     await admin.page
       .getByRole("button", {

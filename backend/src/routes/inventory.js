@@ -1,13 +1,14 @@
 import { Router } from "express";
 import { z } from "zod";
 import { Location, Division, Bulb } from "../models/index.js";
-import { authenticate, requireModerator } from "../middleware/auth.js";
+import { permit } from "../middleware/access.js";
+import { authenticate } from "../middleware/auth.js";
 import { ApiError } from "../middleware/errors.js";
 import { idSchema, name } from "../services/validation.js";
 import { dateKey } from "../services/monitoring.js";
 
 export const inventoryRouter = Router();
-inventoryRouter.use(authenticate, requireModerator);
+inventoryRouter.use(authenticate, permit("inventory.add"));
 const description = z.string().trim().max(1000).optional();
 inventoryRouter.get("/", async (_req, res) => {
   const [locations, divisions] = await Promise.all([
@@ -18,7 +19,13 @@ inventoryRouter.get("/", async (_req, res) => {
 });
 inventoryRouter.post("/locations", async (req, res) => {
   const input = z
-    .object({ location_name: name, description })
+    .object({
+      location_name: name,
+      description,
+      municipality: z.string().trim().max(100).optional(),
+      zone: z.string().trim().max(100).optional(),
+      ward: z.string().trim().max(100).optional(),
+    })
     .strict()
     .parse(req.body);
   res

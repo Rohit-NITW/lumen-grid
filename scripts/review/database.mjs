@@ -2,14 +2,14 @@
 import { startLocalDatabase } from "../database.mjs";
 if (
   process.env.DATABASE_URL !==
-  "postgres://candela_review:candela_local_only@127.0.0.1:55483/candela_review"
+  "postgres://candela_review:candela_local_only@127.0.0.1:55484/candela_review"
 )
   throw Error("Expected the isolated review DB");
 const db = await startLocalDatabase({
   url: process.env.DATABASE_URL,
-  directory: ".data/complete-review/postgres",
+  directory: ".data/platform-review/postgres",
 });
-console.log("Review PostgreSQL ready on 127.0.0.1:55483");
+console.log("Review PostgreSQL ready on 127.0.0.1:55484");
 const hold = setInterval(() => {}, 60000);
 let stopping = false;
 async function stop() {

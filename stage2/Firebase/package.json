@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "firebase emulators:exec --only auth,database --project demo-lumengrid-relay \"node checks/rules.mjs && node checks/waveforms.mjs && node checks/auth.mjs && node checks/scoped-commands.mjs\""
+    "check": "firebase emulators:exec --only auth,database --project demo-lumengrid-relay \"node checks/rules.mjs && node checks/waveforms.mjs && node checks/auth.mjs && node checks/scoped-commands.mjs\"",
+    "check:generated": "firebase emulators:exec --only database --project demo-lg-generated-channel \"node checks/generated-channel.mjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "4.0.1",

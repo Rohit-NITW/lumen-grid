@@ -41,7 +41,19 @@ function fixture(t) {
   const flags = { active: true, member: true, connected: true, approved: true },
     commands = [],
     receipts = [];
+  let captureRequest = null;
   const io = {
+    async captureRequest() {
+      return captureRequest;
+    },
+    async setCaptureRequest(_c, normalSeconds, diagnosticSeconds, minutes) {
+      captureRequest = {
+        version: 1,
+        normalSeconds,
+        diagnosticSeconds,
+        expiresAt: now + minutes * 60000,
+      };
+    },
     async authorized(c, uid, checkUser) {
       assert.equal(c.device, device);
       assert.equal(uid, "firebase-operator");
@@ -326,4 +338,24 @@ test("revoking portal or Firebase operator access between confirmation and captu
     assert.equal(f.receipts.length, 1);
     assert.equal(f.commands.length, 0);
   }
+});
+
+test("capture settings require calibration permission, Firebase assignment and bounded intervals", async (t) => {
+  const f = fixture(t),
+    body = { normalSeconds: 30, diagnosticSeconds: 5, minutes: 3 };
+  await f.post("capture", body, "ADMIN").expect(403);
+  f.flags.member = false;
+  await f.post("capture", body).expect(403);
+  f.flags.member = true;
+  for (const invalid of [
+    { normalSeconds: 0 },
+    { diagnosticSeconds: 1 },
+    { minutes: 11 },
+  ])
+    await f.post("capture", { ...body, ...invalid }).expect(400);
+  await f.post("capture", body).expect(204);
+  const { body: overview } = await f.get().expect(200);
+  assert.equal(overview.capture.requested.version, 1);
+  assert.equal(overview.capture.reported, null);
+  assert.equal(f.commands.length, 0);
 });

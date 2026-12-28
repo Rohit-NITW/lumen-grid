@@ -1,13 +1,15 @@
 // Read-only smoke test for the isolated complete-portal review.
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { fleet, channelName } from "./fleet.mjs";
 import { readFile } from "node:fs/promises";
-const portal = "http://127.0.0.1:4383";
+const portal = "http://127.0.0.1:4384";
 const api = portal + "/api";
-const emulator = "http://127.0.0.1:9100/";
+const emulator = "http://127.0.0.1:9101/";
 if (
   process.env.STAGE2_LOCAL_REVIEW !== "true" ||
-  process.env.PORT !== "4383" ||
-  process.env.GOOGLE_CLOUD_PROJECT !== "demo-candela-complete"
+  process.env.PORT !== "4384" ||
+  process.env.GOOGLE_CLOUD_PROJECT !== "demo-candela-platform"
 ) {
   throw Error(
     "Source scripts/review/env.sh in the review project before running this test.",
@@ -36,19 +38,16 @@ async function login(moderator) {
   assert.ok(cookie?.startsWith("candela_session="));
   return { Cookie: cookie };
 }
-const ruleUrl = emulator + ".settings/rules.json?ns=demo-candela-complete";
+const ruleUrl = emulator + ".settings/rules.json?ns=demo-candela-platform";
 assert.deepEqual(
   await getJson(ruleUrl, { Authorization: "Bearer owner" }),
   JSON.parse(
-    await readFile(
-      new URL("../../stage2/Firebase/database.rules.json", import.meta.url),
-      "utf8",
-    ),
+    await readFile(join(process.env.REVIEW_DATA, "rules.json"), "utf8"),
   ),
-  "exact shipped rules must be installed on the review namespace",
+  "exact channel-specific generated review rules must be installed on the review namespace",
 );
 const anonymous = await fetch(
-  emulator + "relayStage1/LG001/RLY1/health.json?ns=demo-candela-complete",
+  emulator + "relayStage1/LG001/RLY1/health.json?ns=demo-candela-platform",
 );
 assert.ok(
   [401, 403].includes(anonymous.status),
@@ -62,7 +61,7 @@ const [locations, gateway, readOnly, missingFeed] = await Promise.all([
   getJson(api + "/locations", moderator),
   getJson(api + "/stage2/LG001", moderator),
   getJson(api + "/stage2/LG001", admin),
-  getJson(emulator + "devices/LG003/readings.json?ns=demo-candela-complete", {
+  getJson(emulator + "devices/LG003/readings.json?ns=demo-candela-platform", {
     Authorization: "Bearer owner",
   }),
 ]);
@@ -103,4 +102,20 @@ assert.ok(
 );
 console.log(
   "PASS: separate logins, gateway permissions, inhibited TEST heartbeat, profiles, legacy LG001 sync, history, kWh/cost, and missing LG003 readings.",
+);
+
+assert.equal(health.stage2_channels.length, fleet.length);
+for (const c of fleet.slice(1)) {
+  const g = await getJson(
+    api + "/stage2/channels/" + channelName(c),
+    moderator,
+  );
+  assert.equal(g.gateway.mode, "TEST");
+  assert.equal(g.gateway.output, "DISABLED");
+  assert.ok(g.gateway.online, "online " + channelName(c));
+  assert.ok(g.versions.length >= 2);
+  assert.ok(g.energy.kwh > 0, "historical energy " + channelName(c));
+}
+console.log(
+  "PASS: six exact channels, four gateways, role-scoped group telemetry and nonzero historical energy.",
 );

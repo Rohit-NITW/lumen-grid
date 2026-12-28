@@ -18,7 +18,7 @@ export async function verifyBackend({gateway, operator, rtdb}) {
   const port=listener.address().port;
   await new Promise(resolve=>listener.close(resolve));
   const url='http://127.0.0.1:'+port, root=url+'/api/LG001/RLY1/CT1';
-  const proc=spawn(process.execPath,['server.mjs'],{
+  const proc=spawn(process.execPath,['--input-type=module','-e',"import {startStandalone} from './server.mjs';startStandalone({emulatedRelayTest:true});"],{
     cwd:fileURLToPath(new URL('../../Backend/',import.meta.url)),stdio:'inherit',
     env:{...process.env,PORT:String(port),GCLOUD_PROJECT:project,GOOGLE_CLOUD_PROJECT:project,
       FIREBASE_DATABASE_URL:'https://'+project+'.firebaseio.com',FIREBASE_DATABASE_EMULATOR_HOST:'127.0.0.1:9000',

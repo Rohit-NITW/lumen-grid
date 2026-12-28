@@ -1,0 +1,168 @@
+.equipment {
+  display: grid;
+  gap: 1.1rem;
+}
+.eq-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 1rem;
+}
+.eq-controller,
+.eq-group,
+.eq-list {
+  padding: 1.2rem;
+}
+.eq-line,
+.eq-actions,
+.eq-path,
+.eq-list-head,
+.eq-form footer {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.eq-line h2,
+.eq-list h2 {
+  margin: 0;
+}
+.eq-controller p,
+.eq-group p {
+  margin: 0.7rem 0;
+  line-height: 1.6;
+}
+.eq-group dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.6rem;
+  margin: 1rem 0;
+}
+.eq-group dt {
+  font-size: 0.8rem;
+}
+.eq-group dd {
+  margin: 0.2rem 0;
+  font-weight: 700;
+}
+.eq-link,
+.eq-path button {
+  background: none;
+  border: 0;
+  color: var(--blue, #2460cc);
+  padding: 0.4rem 0;
+  cursor: pointer;
+  text-align: left;
+  font-weight: 650;
+}
+.eq-list-head {
+  justify-content: space-between;
+}
+.eq-list-head input {
+  min-width: min(100%, 16rem);
+}
+.eq-scroll {
+  overflow: auto;
+}
+.eq-scroll .button,
+.eq-actions .button,
+.eq-form button {
+  min-height: 40px;
+}
+.eq-form {
+  display: grid;
+  gap: 1rem;
+}
+.eq-form p {
+  margin: 0;
+  line-height: 1.6;
+}
+.eq-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.85rem;
+}
+.eq-form label,
+.eq-list-head label {
+  display: grid;
+  gap: 0.4rem;
+}
+.eq-form fieldset {
+  border: 1px solid #aab6c7;
+  border-radius: 6px;
+  padding: 1rem;
+  display: grid;
+  gap: 0.5rem;
+}
+.eq-form fieldset label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.eq-form input[type="checkbox"],
+.eq-scroll input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+}
+.eq-step,
+.eq-form summary {
+  font-weight: 650;
+}
+.eq-form progress {
+  width: 100%;
+  height: 8px;
+}
+.eq-error {
+  color: #bb3535;
+}
+.eq-preview {
+  display: grid;
+  gap: 0.7rem;
+  max-height: 36vh;
+  overflow: auto;
+}
+.eq-form details > div {
+  margin-top: 0.7rem;
+}
+.eq-list table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.eq-list td,
+.eq-list th {
+  padding: 0.7rem;
+  text-align: left;
+}
+.eq-list footer {
+  margin-top: 1rem;
+}
+.eq-mast {
+  margin: 0;
+  padding: 1rem;
+}
+.eq-mast figcaption {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.eq-mast > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.6rem;
+  margin-top: 0.8rem;
+}
+.eq-mast button {
+  background: transparent;
+  border: 1px solid #9faabc;
+  border-top: 4px solid var(--mast-colour);
+  text-align: left;
+  color: inherit;
+  padding: 0.65rem;
+  display: grid;
+  gap: 0.3rem;
+  border-radius: 0.4rem;
+}
+.eq-lamps {
+  display: flex;
+  flex-wrap: wrap;
+  color: var(--mast-colour);
+}

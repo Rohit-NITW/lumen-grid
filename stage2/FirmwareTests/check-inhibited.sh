@@ -10,6 +10,7 @@ if "$cxx" -std=c++17 -DLUMENGRID_PHYSICAL=1 -include ../LumenGrid_Relay_Stage1/C
   echo 'FAIL: unconfirmed hardware unexpectedly accepted as LIVE' >&2
   exit 1
 fi
+grep -q 'LIVE needs a verified direct relay GPIO, polarity, inactive bias and bench approval' "$tmpdir/negative.log"
 grep -q 'LIVE requires verified trigger polarity' "$tmpdir/negative.log"
 grep -q 'LIVE needs a valid WROOM-32 output' "$tmpdir/negative.log"
-echo 'PASS: physical build rejects unknown relay polarity and unknown pin'
+echo 'PASS: physical build rejects missing bench approval, unknown relay polarity and unknown pin'

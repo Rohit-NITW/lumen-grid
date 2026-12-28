@@ -49,6 +49,7 @@ class Queue {
   }
 public:
   explicit Queue(const char *directory):dir(directory){}
+  int size() const { char first[27]; return scan(first); }
   bool append(Frame& f) {
     char oldest[27],name[27],tmp[128],final[128];
     int n=scan(oldest);if(n<0||n>=int(capacity))return false;

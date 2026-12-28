@@ -6,6 +6,7 @@ import {
   useCallback,
 } from "react";
 import { api, errorMessage, presetRange } from "./api";
+import { translator } from "./locale";
 import toast from "react-hot-toast";
 const AppContext = createContext(null);
 export function AppProvider({ children }) {
@@ -15,6 +16,35 @@ export function AppProvider({ children }) {
   const [range, setRange] = useState(presetRange(7)),
     [period, setPeriod] = useState("7"),
     [revision, setRevision] = useState(0);
+  const [language, setLanguage] = useState(
+    () => localStorage.getItem("lighting-language") || "en",
+  );
+  const [advanced, setAdvanced] = useState(
+    () => localStorage.getItem("lighting-view") === "advanced",
+  );
+  const [theme, setTheme] = useState(
+    () => localStorage.getItem("lighting-theme") || "light",
+  );
+  const [selectedLocation, setSelectedLocation] = useState(
+    () => localStorage.getItem("lighting-location") || "",
+  );
+  useEffect(() => {
+    document.documentElement.lang = language;
+    localStorage.setItem("lighting-language", language);
+  }, [language]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("lighting-theme", theme);
+  }, [theme]);
+  useEffect(
+    () =>
+      localStorage.setItem("lighting-view", advanced ? "advanced" : "simple"),
+    [advanced],
+  );
+  useEffect(
+    () => localStorage.setItem("lighting-location", selectedLocation),
+    [selectedLocation],
+  );
   const refresh = useCallback(() => setRevision((v) => v + 1), []);
   useEffect(() => {
     let active = true;
@@ -41,6 +71,15 @@ export function AppProvider({ children }) {
   return (
     <AppContext.Provider
       value={{
+        language,
+        setLanguage,
+        advanced,
+        setAdvanced,
+        theme,
+        setTheme,
+        selectedLocation,
+        setSelectedLocation,
+        t: translator(language),
         user,
         setUser,
         booting,
@@ -99,9 +138,12 @@ export function useQuery(url, params = {}, { poll = false } = {}) {
     }
     load();
     const interval = poll
-      ? setInterval(() => {
-          if (!document.hidden) load();
-        }, typeof poll === "number" ? poll : 30000)
+      ? setInterval(
+          () => {
+            if (!document.hidden) load();
+          },
+          typeof poll === "number" ? poll : 30000,
+        )
       : null;
     return () => {
       active = false;

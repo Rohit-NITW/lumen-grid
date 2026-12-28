@@ -25,6 +25,7 @@ inline const char *output() {
 #endif
 }
 inline const char *apply(const char *state) {
+  if(!state || (strcmp(state,"ON") && strcmp(state,"OFF")))return "INVALID";
 #if RELAY_TEST_MODE
   (void)state;
   return "TEST_RECEIVED";

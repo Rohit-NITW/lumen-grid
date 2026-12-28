@@ -138,6 +138,15 @@ export class Coordinator {
         s,
         "Gateway disconnected or restarted; verify output and restart calibration.",
       );
+    if (
+      c.maintenanceLocked ||
+      (s.groupVersion != null && c.groupVersion !== s.groupVersion)
+    )
+      return this.storage.fail(
+        k,
+        s,
+        "Relay group changed or maintenance is active. Check the group before restarting.",
+      );
     if (s.mode === "observed") return;
     if (s.mode !== "automatic") {
       if (
@@ -176,7 +185,9 @@ export class Coordinator {
         gateway.output === s.expect
       ) {
         if (!s.armed) {
-          s.armed = Math.max(ack.acknowledgedAt, this.storage.now()) + 5000;
+          s.armed =
+            Math.max(ack.acknowledgedAt, this.storage.now()) +
+            (s.stabilizationMs ?? 5000);
           this.storage.save(k, s);
         }
         return;
@@ -195,6 +206,7 @@ export class Coordinator {
       health,
       command,
       s.expect,
+      "automatic",
     );
     s.lastCommand = issued;
     s.commandId = issued;

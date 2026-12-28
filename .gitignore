@@ -11,3 +11,6 @@ coverage/
 *service-account*.json
 *firebase-admin*.json
 .firebase/
+
+# Stage-specific dependency trees may be linked to local caches.
+**/node_modules

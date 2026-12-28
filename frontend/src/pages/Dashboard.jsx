@@ -77,14 +77,18 @@ export function LocationCards({ locations = [] }) {
   );
 }
 export default function Dashboard({ locationsOnly = false }) {
-  const { range, refresh, config } = useApp(),
+  const { range, refresh, config, selectedLocation, t } = useApp(),
     [search, setSearch] = useState("");
-  const query = useQuery("/analytics/consumption", range, { poll: true });
+  const query = useQuery(
+    "/analytics/consumption",
+    { ...range, location_id: selectedLocation },
+    { poll: true },
+  );
   return (
     <>
       <PageHeading
         eyebrow="LIGHTING OPERATIONS"
-        title={locationsOnly ? "Your locations" : "Overview"}
+        title={t(locationsOnly ? "Your locations" : "Home")}
         subtitle={
           locationsOnly
             ? "Explore every site in your lighting network."
@@ -92,13 +96,29 @@ export default function Dashboard({ locationsOnly = false }) {
         }
       >
         {!locationsOnly && config?.stage2_enabled && (
-          <Link className="button secondary" to="/gateways/LG001"><Radio size={15} />Gateway &amp; CT</Link>
+          <Link className="button secondary" to="/gateways/LG001">
+            <Radio size={15} />
+            {t("Calibration")}
+          </Link>
         )}
         <Button variant="secondary" onClick={refresh}>
           <RefreshCw size={15} />
           Refresh
         </Button>
       </PageHeading>
+      <div className="home-quick">
+        <Link to="/equipment" className="button primary">
+          <Lightbulb size={16} />
+          {t("My Lights")}
+        </Link>
+        <Link to="/map" className="button secondary">
+          <MapPin size={16} />
+          {t("Map")}
+        </Link>
+        <Link to="/locations" className="button secondary">
+          {t("Locations")}
+        </Link>
+      </div>
       <Filters />
       <QueryState query={query}>
         {query.data && (
@@ -111,7 +131,7 @@ export default function Dashboard({ locationsOnly = false }) {
                   <section className="panel trend-panel">
                     <div className="panel-heading">
                       <div>
-                        <h2>Energy consumption</h2>
+                        <h2>{t("Energy consumption")}</h2>
                         <p>Daily energy consumption across all locations</p>
                       </div>
                       <span className="legend-tag">
@@ -133,7 +153,7 @@ export default function Dashboard({ locationsOnly = false }) {
                   <section className="panel distribution-panel">
                     <div className="panel-heading">
                       <div>
-                        <h2>Lighting status</h2>
+                        <h2>{t("Lighting status")}</h2>
                         <p>Latest reported bulb states</p>
                       </div>
                       <Radio size={18} />
@@ -162,8 +182,10 @@ export default function Dashboard({ locationsOnly = false }) {
               </div>
             </SectionHeading>
             <LocationCards
-              locations={query.data.locations.filter((l) =>
-                l.name.toLowerCase().includes(search.toLowerCase()),
+              locations={query.data.locations.filter(
+                (l) =>
+                  (!selectedLocation || l.id === Number(selectedLocation)) &&
+                  l.name.toLowerCase().includes(search.toLowerCase()),
               )}
             />
             <div className="monitoring-note">

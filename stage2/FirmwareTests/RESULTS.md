@@ -1,5 +1,25 @@
 # Stage 2 firmware verification
 
+## Current hardware-identification release, 28 December 2026
+
+The final image uses one fixed device/relay/CT descriptor. Commands, raw ADC, acknowledgements, capture settings and program receipts derive their paths and payload identifiers from LG001/RLY1/CT1. Arduino CLI 1.4.1 compiled both final sketches for esp32:esp32:esp32 with Espressif Arduino Core 3.3.12.
+
+| Build | Flash bytes | Global RAM bytes | Relay configuration |
+|---|---:|---:|---|
+| Shipped config, no credentials | 331,692 | 23,724 | Inhibited, unassigned pin/polarity, bench verification disabled |
+| Compile-only fixture with nonfunctional test credentials to retain the modem code | 533,170 | 26,600 | Same inhibition |
+
+Host tests passed for 400 original ADC values and late-window rejection, repeated boot and command receipt without any relay GPIO API, explicit invalid-state refusal, durable FIFO recovery, duplicate/acknowledgement handling and program-window logic. Both the host compiler and a separate Core 3.3.12 build with LUMENGRID_PHYSICAL=1 rejected enabling physical drive. Their three assertions identified missing bench approval, unknown trigger polarity and unknown relay GPIO. These are compiler and host results. Physical load operation, startup signal levels, calibrated 30 W accuracy and cellular recovery still require the supervised [hardware acceptance procedure](../Documentation/HARDWARE_ACCEPTANCE.md).
+
+## Earlier platform release run
+
+The combined schedule receiver and capture-settings build passed on ESP32-WROOM-32 with Arduino Core 3.3.12. The shipped empty-credential configuration used 331,744 bytes of flash and 23,724 bytes of global RAM. A compile-only fixture with dummy credentials and exactly the same inhibited relay configuration used 532,442 bytes of flash and 26,600 bytes of global RAM. Both builds retained the confirmed GPIO32 CT input.
+
+The durable FIFO test, missing-pin and polarity build guards, inhibited-boot and TEST command tests, and 400-sample acquisition test passed again against this revision. The new offline window test covered schedule integrity, terminal expiry, missing restart time, override priority, maintenance suppression and non-replay. Physical switching and field operation require hardware verification. See [Automation and offline testing](../../docs/AUTOMATION.md).
+
+## Prior firmware milestone
+
+
 The source was compiled for esp32:esp32:esp32 with ESP32 Arduino Core 3.3.12, the matching ESP32 SDK libraries and Xtensa GCC package 2601. The core, SDK and compiler archives were verified against their SHA-256 digests in the Espressif package index. The Arduino installation in the user's normal Boards Manager was kept intact.
 
 | Test | Result |

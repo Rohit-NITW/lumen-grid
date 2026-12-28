@@ -11,6 +11,10 @@ import { config, requireSecrets } from "./config/env.js";
 import { sequelize } from "./models/index.js";
 import { originGuard } from "./middleware/auth.js";
 import { errorHandler } from "./middleware/errors.js";
+import { workspaceRouter } from "./routes/workspace.js";
+import { equipmentRouter } from "./routes/equipment.js";
+import { automationRouter } from "./routes/automation.js";
+import { alertsRouter } from "./routes/alerts.js";
 import { inventoryRouter } from "./routes/inventory.js";
 import { authRouter } from "./routes/auth.js";
 import { adminRouter } from "./routes/admin.js";
@@ -45,7 +49,7 @@ app.use(
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", "data:"],
+        imgSrc: ["'self'", "data:", "https://tile.openstreetmap.org"],
         connectSrc: ["'self'"],
         frameSrc: consoleOrigin ? ["'self'", consoleOrigin] : ["'self'"],
         fontSrc: ["'self'"],
@@ -56,6 +60,7 @@ app.use(
   }),
 );
 app.use(cors({ origin: config.origins, credentials: true }));
+app.use("/api/equipment", express.json({ limit: "512kb" }));
 app.use(express.json({ limit: "32kb" }), cookieParser(), originGuard);
 app.get("/api/health", async (req, res) => {
   await sequelize.authenticate();
@@ -67,6 +72,7 @@ app.get("/api/config", (req, res) =>
     timezone: "Asia/Kolkata",
     currency: "INR",
     stage2_enabled: !!stage2,
+    stage2_channels: stage2?.channels || [],
     stage2_local_review: localReview,
     stage2_console: config.demo ? null : consoleOrigin || null,
     refresh_seconds: 30,
@@ -88,6 +94,10 @@ if (config.demo)
       res.status(result.duplicate ? 200 : 201).json(result);
     },
   );
+app.use("/api/workspace", workspaceRouter);
+app.use("/api/equipment", equipmentRouter);
+app.use("/api/automation", automationRouter);
+app.use("/api/alerts", alertsRouter);
 app.use("/api/admin/inventory", inventoryRouter);
 app.use("/api/admin", adminRouter);
 if (stage2) app.use("/api/stage2", stage2.router);

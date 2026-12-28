@@ -54,7 +54,8 @@ export function Button({
   );
 }
 export function Status({ value }) {
-  if (!value || value === "UNKNOWN") return <span aria-label="No reported status">-</span>;
+  if (!value || value === "UNKNOWN")
+    return <span aria-label="No reported status">-</span>;
   return (
     <span className={`status ${String(value).toLowerCase()}`}>
       <i />
@@ -413,14 +414,18 @@ export function RateBar({ rate }) {
               <small> / kWh</small>
             </strong>
           </span>
-          {user.role === "MODERATOR" && (
+          {user.permissions?.includes("tariff") && (
             <button className="text-button" onClick={() => setEditing(true)}>
               <Pencil size={13} />
               Edit
             </button>
           )}
         </div>
-        <span className="rate-note">{config?.stage2_enabled ? "Energy and cost include CT estimates at the current tariff" : "Costs use the current tariff"}</span>
+        <span className="rate-note">
+          {config?.stage2_enabled
+            ? "Energy and cost include CT estimates at the current tariff"
+            : "Costs use the current tariff"}
+        </span>
       </div>
       {editing && <RateEditor rate={rate} onClose={() => setEditing(false)} />}
     </>

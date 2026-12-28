@@ -14,16 +14,16 @@ One gateway, one relay, one LED bulb. Use this guide in order. Begin with a real
 | Watchdog.h | Uses an ESP timer to supervise gateway and CT progress, RTC diagnostic history and the native task watchdog with a restart fallback. | Same supervision principle for one gateway worker; no CT task to supervise. |
 | START_HERE.md / WATCHDOG_TEST.md | Document existing board settings, calibration, queue checks, LG001 registry expectations and watchdog testing. They describe acceptance procedures, rather than measurements on this relay. | Keep the working archive, settings, registry and data backup. Use the new test sequence below for the relay. |
 
-The original database locations come from its actual PUT requests. Its setup notes identify `gatewayRegistry/LG001/writerUid` and Boolean `enabled`. The live rules and role assignments have to be checked in your console. The board photographs show a separate small supply assembly in the enclosure. Neither its approval nor the complete circuit is established by the photographs.
+The original database locations come from its actual PUT requests. Its setup notes identify `gatewayRegistry/LG001/writerUid` and Boolean `enabled`. The live rules and role assignments have to be checked in your console. The original Stage 1 guide describes a separate small supply assembly in the enclosure. The complete supply circuit and its approval require independent documentation.
 
 ## Part 2 · Which hardware is known
 
 | Established | Still needed for physical operation |
 |---|---|
-| The photo shows “4G IOT Gateway V2.0”, a Type-C connector beside a CP2102 label, an ESP32 module, SIMCom module, an Omron-marked relay, GPIO breakout labels and several indicator positions. | Exact board revision schematic or net list, populated relay part number and readable coil/contact ratings. |
+| The owner reports “4G IoT Gateway V2.0, Made in India”, ESP32-WROOM-32UE, SIMCom A7670C, Omron G2RL-14 (5 V DC; 12 A / 250 V AC1 marking) and EL817/PC817-family markings. | Exact revision schematic or signed net trace, load suitability and isolated bench observations. See [identification evidence](../../docs/HARDWARE_IDENTIFICATION.md). |
 | The original sketch uses ESP32 RX16, TX17 and CT ADC32. Its host target is ESP32 Dev Module. The project identifies ESP32-WROOM-32 and A7670C-LNNV. | RLY1 driver input net → ESP32 module pad / GPIO, driver type and polarity, bias during reset, coil supply and return, function of any RLY1 LED. |
-| Headers carry markings including 5V, 4V, GND and BAT. Close-ups show the populated side. | Whether these are inputs or outputs for this assembly, USB VBUS routing, modem VBAT regulator capacity, power selection, PWRKEY wiring, backfeed prevention and low-voltage-only option. |
-| The photo shows wires attached near the populated relay, a second unpopulated outline, and a separate power assembly. | Actual isolated contact terminals, COM/NO/NC where present, external wiring, protective devices and enclosure certification. |
+| The earlier hardware guide describes headers carrying markings including 5V, 4V, GND and BAT. Close-ups show the populated side. | Whether these are inputs or outputs for this assembly, USB VBUS routing, modem VBAT regulator capacity, power selection, PWRKEY wiring, backfeed prevention and low-voltage-only option. |
+| The earlier hardware guide describes wires attached near the populated relay, a second unpopulated outline, and a separate power assembly. | Actual isolated contact terminals, COM/NO/NC where present, external wiring, protective devices and enclosure certification. |
 
 **How to resolve it.** Request the manufacturer's schematic for this revision. If needed, have the board technician provide clear perpendicular photos of both faces with power disconnected and safe access, close-ups of relay printing, the driver transistor/optocoupler and resistor/diode markings, USB power switch/jumpers, regulator markings and terminal labels. Cover the modem IMEI/QR before sharing. A pin label such as GPIO25 or GPIO26 on a breakout does not establish a connection to RLY1.
 

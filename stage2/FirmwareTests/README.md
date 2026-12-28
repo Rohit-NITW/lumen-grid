@@ -16,7 +16,7 @@ The host test executes the firmware's actual file queue against a temporary file
 
 ## Deployment settings
 
-This release monitors the confirmed LG001 conditioned CT output on GPIO32 (ADC1_CH4) of the ESP32-WROOM-32. Config.h selects LUMENGRID_PHYSICAL=0, RELAY_PIN=-1 and RELAY_ACTIVE_LOW=-1. Leave all three at their released values. No relay GPIO is configured or driven at boot, on reconnect or when a command arrives. The Stage 1 gateway protocol calls this relay mode TEST. Its acknowledgement TEST_RECEIVED means the gateway parsed the request. Every raw frame still comes from the real ADC and reports output DISABLED independently of the lamp's observed state.
+This release monitors the confirmed LG001 conditioned CT output on GPIO32 (ADC1_CH4) of the ESP32-WROOM-32. Config.h selects LUMENGRID_PHYSICAL=0, LUMENGRID_RELAY_BENCH_VERIFIED=0, RELAY_PIN=-1 and RELAY_ACTIVE_LOW=-1. Keep these released defaults during CT-only testing. No relay GPIO is configured or driven at boot, on reconnect or when a command arrives. The Stage 1 gateway protocol calls this relay mode TEST. Its acknowledgement TEST_RECEIVED means the gateway parsed the request. Every raw frame still comes from the real ADC and reports output DISABLED independently of the lamp's observed state.
 
 With the supplied empty Firebase credentials, startup supervises local capture and retains completed frames in the bounded queue. Enter the assigned LG001 device credentials in a private Config.h to enable the modem worker and authenticated uploads. The modem remains the A7670C with ESP32 UART RX GPIO16, TX GPIO17, and Airtel APN. A later LIVE configuration requires independently established relay wiring, polarity and safe operation.
 

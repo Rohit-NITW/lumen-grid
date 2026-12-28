@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import net from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
@@ -10,13 +10,14 @@ import {
 } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
+import { fleet, channelName } from "./fleet.mjs";
 
 const root = process.env.REVIEW_ROOT,
   data = process.env.REVIEW_DATA;
 if (
   !root ||
   !data ||
-  process.env.PORT !== "4383" ||
+  process.env.PORT !== "4384" ||
   process.env.HOST !== "127.0.0.1"
 )
   throw Error("Use scripts/review/start.sh");
@@ -98,7 +99,7 @@ function portFree(port) {
   });
 }
 async function main() {
-  for (const port of [4383, 55483, 9100, 9199, 4453, 4553])
+  for (const port of [4384, 55484, 9101, 9200, 4454, 4554])
     await portFree(port);
   const database = launch("postgres", process.execPath, [
     "scripts/review/database.mjs",
@@ -117,18 +118,19 @@ async function main() {
       await pg.end().catch(() => {});
     }
   }, "Dedicated PostgreSQL");
+  execFileSync("python3", [join(root, "scripts/review/prepare-rules.py")]);
   const emulators = launch("emulators", "bash", [
     "scripts/review/emulators.sh",
   ]);
   watch("emulators", emulators);
   const expectedRules = JSON.parse(
-    readFileSync(join(root, "stage2/Firebase/database.rules.json"), "utf8"),
+    readFileSync(join(data, "rules.json"), "utf8"),
   );
   await ready(async () => {
     const [auth, db] = await Promise.all([
-      fetch("http://127.0.0.1:9199/"),
+      fetch("http://127.0.0.1:9200/"),
       fetch(
-        "http://127.0.0.1:9100/.settings/rules.json?ns=demo-candela-complete",
+        "http://127.0.0.1:9101/.settings/rules.json?ns=demo-candela-platform",
         { headers: { Authorization: "Bearer owner" } },
       ),
     ]);
@@ -141,35 +143,50 @@ async function main() {
   const seed = launch("seed", process.execPath, ["scripts/review/seed.mjs"]);
   const [code] = await once(seed, "exit");
   if (code !== 0) throw Error("Seed failed; see seed.log");
-  const gateway = launch("virtual-gateway", process.execPath, [
-    "scripts/review/gateway.mjs",
-  ]);
-  watch("virtual-gateway", gateway);
-  await ready(async () => {
-    const r = await fetch(
-      "http://127.0.0.1:9100/relayStage1/LG001/RLY1/health.json?ns=demo-candela-complete",
-      { headers: { Authorization: "Bearer owner" } },
-    );
-    const h = await r.json();
-    return h?.output === "DISABLED" && Date.now() - h.lastSeen < 10000;
-  }, "Virtual gateway");
+  // Seed one SQLite channel at a time. Each receiver keeps its own TEST session,
+  // while receiver processes for one physical device share its emulator identity.
+  for (const [i, channel] of fleet.entries()) {
+    const label = i
+      ? "virtual-" + channel.device + "-" + channel.relay
+      : "virtual-gateway";
+    const launched = Date.now();
+    const gateway = launch(label, process.execPath, [
+      "scripts/review/gateway.mjs",
+      channelName(channel),
+    ]);
+    watch(label, gateway);
+    await ready(async () => {
+      const r = await fetch(
+        "http://127.0.0.1:9101/relayStage1/" +
+          channel.device +
+          "/" +
+          channel.relay +
+          "/health.json?ns=demo-candela-platform",
+        { headers: { Authorization: "Bearer owner" } },
+      );
+      const h = await r.json();
+      return (
+        h?.mode === "TEST" && h.output === "DISABLED" && h.lastSeen >= launched
+      );
+    }, label);
+  }
   const portal = launch("portal", process.execPath, ["scripts/start.mjs"]);
   watch("portal", portal);
   await ready(async () => {
-    const r = await fetch("http://127.0.0.1:4383/api/health");
+    const r = await fetch("http://127.0.0.1:4384/api/health");
     return r.ok;
   }, "Portal");
   writeFileSync(
     join(data, "session.json"),
     JSON.stringify({
       pid: process.pid,
-      url: "http://127.0.0.1:4383",
+      url: "http://127.0.0.1:4384",
       started: new Date().toISOString(),
-      project: "demo-candela-complete",
+      project: "demo-candela-platform",
     }),
   );
   console.log(
-    "Candela review is running at http://127.0.0.1:4383. Sign in as moderator@candela.example or admin@candela.example with CandelaReview!2026. Ctrl+C stops this review.",
+    "Candela review is running at http://127.0.0.1:4384. Sign in as moderator@candela.example or admin@candela.example with CandelaReview!2026. Ctrl+C stops this review.",
   );
 }
 main().catch((e) => {

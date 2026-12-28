@@ -6,13 +6,15 @@
 
 | Item | Established for LG001 | Still to verify |
 |---|---|---|
-| Gateway and modem | 4G IoT Gateway V2.0, ESP32-WROOM-32, SIMCOM A7670C-LNNV. ESP32 UART RX on GPIO16 and TX on GPIO17. Existing Airtel APN, Firebase project and LG001 identity. | PCB revision/markings, backups, integrated firmware startup and cellular reconnection on this board. |
+| Gateway and modem | Owner-reported 4G IoT Gateway V2.0, Made in India; ESP32-WROOM-32UE and SIMCom A7670C. The Stage 1 guide identifies the modem variant as A7670C-LNNV. ESP32 UART RX on GPIO16 and TX on GPIO17. Existing Airtel APN, Firebase project and LG001 identity. | Revision-matched carrier schematic, backups, integrated firmware startup and cellular reconnection on this board. |
 | CT1 | Previously working analog input GPIO32, ADC1_CH4. | Exact CT part number, output type, installed burden or integrated conditioner, bias, input protection, bandwidth and low-current performance. |
-| RLY1 | Photographs suggest Omron. | Full part number, documented contacts and driver circuit, direct GPIO or other interface, active level at the ESP32, reset bias and load rating. |
+| RLY1 | Owner reports Omron G2RL-14, 5 V DC coil, 12 A / 250 V AC1 contact marking and EL817/PC817-type components. | RLY1 terminal routing, populated driver circuit and whether either optocoupler participates, direct GPIO or other interface, active level at the ESP32, reset bias and load rating. |
 | Reference | A 0.13 A load was used previously. | A contemporaneous true-RMS reading on the actual test load, meter range/resolution and uncertainty. Leave the reference field blank until measured. |
 | Physical tests | Prior LG001 CT monitoring and Firebase communication were reported working. | Inhibited startup, contact behavior, manual commands, 4G interruption, 30 W calibration and full system acceptance. |
 
-The firmware ships with `LUMENGRID_PHYSICAL=0`, `RELAY_PIN=-1` and `RELAY_ACTIVE_LOW=-1`. Keep `automaticCommissioned=false` on the backend. TEST is the relay command mode. A TEST heartbeat can accompany real ADC samples. An inhibited image prevents firmware relay GPIO writes. Electrical bias and contact behavior during reset still require observation.
+See the [hardware identification record](../../docs/HARDWARE_IDENTIFICATION.md) for the original archive findings and manufacturer references.
+
+The firmware ships with `LUMENGRID_PHYSICAL=0`, `LUMENGRID_RELAY_BENCH_VERIFIED=0`, `RELAY_PIN=-1` and `RELAY_ACTIVE_LOW=-1`. Keep `automaticCommissioned=false` on the backend. TEST is the relay command mode. A TEST heartbeat can accompany real ADC samples. An inhibited image prevents firmware relay GPIO writes. Electrical bias and contact behavior during reset still require observation.
 
 ## Before authorizing a LIVE bench image
 
@@ -41,4 +43,4 @@ The firmware ships with `LUMENGRID_PHYSICAL=0`, `RELAY_PIN=-1` and `RELAY_ACTIVE
 | Meter model/range, steady reference A, uncertainty and allowed error at this load | |
 | Firmware build, CSV or capture IDs, measured results, exceptions, date and sign-off | |
 
-Leave each unperformed test pending. The next useful evidence is a clear relay marking and the matching board pin map or driver drawing. These can be collected while the software tests run.
+Leave each unperformed test pending. The next evidence needed is the V2.0 carrier pin map or driver drawing, including RLY1 control polarity and the reset bias. These can be collected while the software tests run.

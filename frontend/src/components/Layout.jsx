@@ -20,14 +20,20 @@ import {
   Activity,
   ExternalLink,
   Bell,
+  Clock3,
+  Cpu,
+  Lightbulb,
+  SlidersHorizontal,
   Zap,
 } from "lucide-react";
+import WorkspaceBar from "./WorkspaceBar";
+import { roleNames } from "../locale";
 import { Brand, Modal, Button } from "./UI";
 import { useApp } from "../context";
 import { api, errorMessage } from "../api";
 import toast from "react-hot-toast";
 export default function Layout() {
-  const { user, setUser, config } = useApp();
+  const { user, setUser, config, t } = useApp();
   const [mobile, setMobile] = useState(false),
     [help, setHelp] = useState(false),
     [profile, setProfile] = useState(false);
@@ -35,15 +41,22 @@ export default function Layout() {
     navigate = useNavigate();
   const admin = location.pathname.startsWith("/admin");
   const nav = [
-    { path: "/", label: "Overview", icon: LayoutDashboard, end: true },
-    { path: "/locations", label: "Locations", icon: MapPin },
-    {
-      path: "/analytics",
-      label: "Energy analytics",
-      icon: ChartNoAxesCombined,
-    },
+    { path: "/", label: "Home", icon: LayoutDashboard, end: true },
+    { path: "/equipment", label: "My Lights", icon: Lightbulb },
+    { path: "/controllers", label: "Controllers", icon: Cpu },
+    { path: "/automation", label: "Automation", icon: Clock3 },
+    ...(config?.stage2_enabled
+      ? [
+          {
+            path: "/gateways/LG001",
+            label: "Calibration",
+            icon: SlidersHorizontal,
+          },
+        ]
+      : []),
+    { path: "/analytics", label: "Reports", icon: ChartNoAxesCombined },
+    { path: "/alerts", label: "Alerts", icon: Bell },
   ];
-  if (config?.stage2_enabled) nav.push({ path: "/gateways/LG001", label: "Gateway & CT", icon: Activity });
   const logout = async () => {
     try {
       await api.post("/auth/logout");
@@ -93,44 +106,18 @@ export default function Layout() {
               }
             >
               <n.icon size={19} />
-              {n.label}
+              {t(n.label)}
             </NavLink>
           ))}
-          {user.role === "MODERATOR" && (
-            <>
-              <div className="nav-label administration-label">MANAGEMENT</div>
-              <NavLink
-                to="/admin"
-                className={({ isActive }) =>
-                  `nav-item ${isActive ? "active" : ""}`
-                }
-                onClick={() => setMobile(false)}
-              >
-                <ShieldCheck size={19} />
-                Admin requests
-              </NavLink>
-              <NavLink to="/inventory" className="nav-item" onClick={() => setMobile(false)}>
-                <MapPin size={19} /> Manage inventory
-              </NavLink>
-            </>
-          )}
         </nav>
         <div className="sidebar-bottom">
-          <div className="sidebar-tip">
-            <span className="tip-icon">
-              <Activity size={20} />
-            </span>
-            <strong>Every light, in sight.</strong>
-            <p>One workspace for a more efficient lighting network.</p>
-            <span className="tip-line" />
-          </div>
           <NavLink
             to="/settings"
             className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
             onClick={() => setMobile(false)}
           >
             <Settings size={19} />
-            Settings
+            {t("Settings")}
           </NavLink>
           <button className="nav-item" onClick={() => setHelp(true)}>
             <CircleHelp size={19} />
@@ -154,27 +141,14 @@ export default function Layout() {
             >
               <Menu size={21} />
             </button>
-            <span className="topbar-title">
-              {admin ? "Administration" : "Workspace"}
-            </span>
-            <span className="topbar-slash">/</span>
-            <span className="topbar-page">
-              {admin
-                ? "Admin requests"
-                : location.pathname === "/inventory" ? "Manage inventory"
-                : location.pathname.startsWith("/gateways/") ? "Gateway & CT"
-                : location.pathname.includes("analytics")
-                  ? "Energy analytics"
-                  : location.pathname.includes("settings")
-                    ? "Settings"
-                    : location.pathname.includes("locations") ||
-                        location.pathname.includes("divisions")
-                      ? "Locations"
-                      : "Overview"}
-            </span>
+            <WorkspaceBar />
           </div>
           <div className="topbar-end">
-            {config?.stage2_local_review ? <span className="demo-tag">Local simulation</span> : config?.demo && <span className="demo-tag">Sample data</span>}
+            {config?.stage2_local_review ? (
+              <span className="demo-tag">{t("Local simulation")}</span>
+            ) : (
+              config?.demo && <span className="demo-tag">Sample data</span>
+            )}
             <div className="profile-container">
               <button
                 className="profile-button"
@@ -190,9 +164,7 @@ export default function Layout() {
                 </span>
                 <span className="profile-text">
                   <strong>{user.full_name}</strong>
-                  <small>
-                    {user.role === "MODERATOR" ? "Moderator" : "Admin"}
-                  </small>
+                  <small>{roleNames[user.access_role] || user.role}</small>
                 </span>
                 <ChevronDown size={15} />
               </button>
@@ -205,7 +177,7 @@ export default function Layout() {
                   </Link>
                   <button onClick={logout}>
                     <LogOut size={16} />
-                    Sign out
+                    {t("Sign out")}
                   </button>
                 </div>
               )}
@@ -227,25 +199,34 @@ export default function Layout() {
               Browse a location, choose a division, then select a wattage to
               inspect individual bulbs.
             </p>
-            <h3>Consumption and cost</h3>
+            <h3>Find a light</h3>
             <p>
-              Device history shows meter readings when supplied. For bulbs that
-              report ON/OFF periods, the workspace estimates kWh from rated
-              watts and observed ON time. Overview and Energy analytics apply
-              the current tariff to consumption within your selected dates.
+              Choose a location at the top, then type the light name or ID in
+              Search. Open My Lights to browse a street or a high-mast group.
             </p>
-            {config?.stage2_enabled && <p>For LG001, calibrated CT captures supply the estimate from the first classified, timestamped capture onward. Earlier device history remains available in the bulb details.</p>}
-            <h3>Controller updates</h3>
+            <h3>Check a circuit</h3>
             <p>
-              Overview, Energy analytics and the location pages refresh every
-              30 seconds while visible. Check the reported time beside a bulb
-              to see the age of its last reading.
+              Open Controllers and choose the group. Read the command,
+              controller reply and current together. A shared sensor shows the
+              whole group's load.
             </p>
-            {config?.stage2_enabled && <p>Open Gateway &amp; CT for LG001 connectivity, waveforms and calibration. Gateway status refreshes every three seconds while visible. Assigned moderators can run TEST relay commands and collect calibration waveforms. Admins have read-only access.</p>}
-            <h3>Account access</h3>
+            <h3>Check the sensor</h3>
             <p>
-              New registrations require moderator approval. Only
-              moderators can review requests and change the tariff.
+              Open Calibration. Follow three OFF and ON cycles. Enter the meter
+              reading if you have one, then save the result. Advanced view in
+              Settings shows the waveform.
+            </p>
+            <h3>Check costs or a fault</h3>
+            <p>
+              Open Reports to compare sites. Use Electrical history on the
+              channel page to see current, covered time and estimated cost. Open
+              the bell to review a fault and record a repair.
+            </p>
+            <h3>Plan a lighting time</h3>
+            <p>
+              Open Automation, choose a group and drag its ON and OFF times.
+              Preview and sync the schedule, then check for a controller
+              receipt.
             </p>
             {config?.demo && (
               <div className="notice">

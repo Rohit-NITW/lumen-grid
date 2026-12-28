@@ -8,18 +8,31 @@
 #endif
 
 // LG001 CT-only release. LUMENGRID_PHYSICAL controls relay drive only.
-// Confirmed board: classic ESP32-WROOM-32. ESP32 UART2 RX16/TX17 -> A7670C.
+// Owner reports ESP32-WROOM-32UE on the 4G IoT Gateway V2.0 carrier. ESP32 UART2 RX16/TX17 -> A7670C.
 // Legacy specification reserves GPIO4 for possible modem control; its PCB wiring is unverified.
 // The relay GPIO and polarity are pending physical verification.
 #ifndef LUMENGRID_PHYSICAL
 #define LUMENGRID_PHYSICAL 0
 #endif
+#ifndef LUMENGRID_RELAY_BENCH_VERIFIED
+#define LUMENGRID_RELAY_BENCH_VERIFIED 0
+#endif
+static_assert(LUMENGRID_PHYSICAL == 0 || LUMENGRID_PHYSICAL == 1, "Choose CT-only or verified physical mode");
+static_assert(!LUMENGRID_PHYSICAL || LUMENGRID_RELAY_BENCH_VERIFIED == 1, "LIVE needs a verified direct relay GPIO, polarity, inactive bias and bench approval");
 #define RELAY_TEST_MODE (!LUMENGRID_PHYSICAL)
 constexpr int CT_ADC_PIN = 32; // LG001 conditioned CT output, ADC1_CH4.
 constexpr int RELAY_PIN = -1;        // Keep -1 until the board net is traced.
 constexpr int RELAY_ACTIVE_LOW = -1; // Unknown=-1, active HIGH=0, active LOW=1.
 
+// The single channel selected for this firmware image and its Firebase identity.
 constexpr char DEVICE_ID[] = "LG001";
+constexpr char RELAY_ID[] = "RLY1";
+constexpr char CT_ID[] = "CT1";
+constexpr bool sameChannelId(const char* a, const char* b) {
+  return *a == *b && (*a == '\0' || sameChannelId(a+1,b+1));
+}
+static_assert(sameChannelId(DEVICE_ID,"LG001") && sameChannelId(RELAY_ID,"RLY1") &&
+              sameChannelId(CT_ID,"CT1"), "This single-channel image is assigned to LG001/RLY1/CT1");
 constexpr char DB_HOST[] = "lumengrid-562ca-default-rtdb.asia-southeast1.firebasedatabase.app";
 constexpr char EMAIL[] = "";        // LG001 device account, entered locally.
 constexpr char PASSWORD[] = "";

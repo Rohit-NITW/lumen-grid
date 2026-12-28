@@ -22,6 +22,8 @@ struct AdcFixture {
   const char *relayOutput() const {return relay::output();}
 };
 int main() {
+  assert(std::strcmp(relay::apply(nullptr),"INVALID")==0);
+  assert(std::strcmp(relay::apply("TOGGLE"),"INVALID")==0);
   waveform::Frame frame{}; std::strcpy(frame.output,relay::output());
   AdcFixture io;
   assert(acquisition::captureWindow(frame,io));

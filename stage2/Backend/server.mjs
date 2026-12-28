@@ -1,3 +1,4 @@
+import {physicalPermission,isolatedRelayFixture} from "./commissioning.mjs";
 import {mountHistory} from "./history.mjs";
 import express from "express";
 import { applicationDefault } from "firebase-admin/app";
@@ -106,17 +107,17 @@ export function buildApp({ storage, io, channels, coordinator, portalOrigin }) {
   });
   return app;
 }
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+export function startStandalone({emulatedRelayTest=false}={}) {
+  if(emulatedRelayTest && !isolatedRelayFixture(process.env))throw Error("A loopback demo project is required.");
   const channels = channelsConfig(process.env.CHANNELS_JSON),
     storage = new Storage(process.env.STORE_PATH || "stage2.sqlite");
+  for(const c of channels)c.automaticCommissioned=c.automaticCommissioned===true &&
+    (emulatedRelayTest || physicalPermission(process.env,c,"automatic"));
   const io = firebaseTransport({
     credential: applicationDefault(),
     databaseURL: process.env.FIREBASE_DATABASE_URL,
     projectId: process.env.GOOGLE_CLOUD_PROJECT || process.env.GCLOUD_PROJECT,
-  });
+  }, {emulatedRelayTest});
   const coordinator = new Coordinator(storage, io);
   async function poll() {
     for (const c of channels) {
@@ -141,3 +142,5 @@ if (
     portalOrigin: process.env.PORTAL_ORIGIN,
   }).listen(process.env.PORT || 3000, () => void poll());
 }
+
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)startStandalone();

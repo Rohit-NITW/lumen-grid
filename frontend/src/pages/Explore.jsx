@@ -218,46 +218,95 @@ export function DivisionPage() {
     </>
   );
 }
-function BulbDetail({ bulb, onClose }) {
+export function BulbDetail({ bulb, onClose }) {
   const { range, config } = useApp();
   const [page, setPage] = useState(1);
-  const energy = useQuery(`/bulbs/${bulb.id}/energy`, {
-      ...range,
-      page,
-      limit: 8,
-    }, { poll: true }),
+  const energy = useQuery(
+      `/bulbs/${bulb.id}/energy`,
+      {
+        ...range,
+        page,
+        limit: 8,
+      },
+      { poll: true },
+    ),
     status = useQuery(`/bulbs/${bulb.id}/status`, {}, { poll: true });
   return (
-    <Modal title={`${bulb.bulb_code} · ${bulb.bulb_code === "LG001" && config?.stage2_enabled ? "Device report history" : "Reading history"}`} onClose={onClose} wide>
+    <Modal
+      title={`${bulb.bulb_code} · ${bulb.hardware_id === "LG001" && config?.stage2_enabled ? "Device report history" : "Reading history"}`}
+      onClose={onClose}
+      wide
+    >
       <p className="modal-description">
         {bulb.bulb_name} · {bulb.wattage}W ·{" "}
-        {config?.demo ? bulb.controller_id : "Firebase device " + bulb.bulb_code}
+        {config?.demo
+          ? bulb.controller_id
+          : bulb.hardware_id
+            ? "Firebase device " + bulb.hardware_id
+            : "Group lighting point"}
       </p>
-      {bulb.bulb_code === "LG001" && config?.stage2_enabled && (
+      {bulb.hardware_id === "LG001" && config?.stage2_enabled && (
         <section aria-label="Single-channel gateway">
-          <Link className="button secondary" to="/gateways/LG001" onClick={onClose}><Radio size={16} />Gateway &amp; CT</Link>
+          <Link
+            className="button secondary"
+            to="/gateways/LG001"
+            onClick={onClose}
+          >
+            <Radio size={16} />
+            Gateway &amp; CT
+          </Link>
         </section>
       )}
-      {bulb.bulb_code === "LG001" && !config?.stage2_enabled && config?.stage2_console && (
-        <a className="button secondary" href={config.stage2_console} target="_blank" rel="noreferrer">Open existing gateway console</a>
-      )}
+      {bulb.hardware_id === "LG001" &&
+        !config?.stage2_enabled &&
+        config?.stage2_console && (
+          <a
+            className="button secondary"
+            href={config.stage2_console}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Open existing gateway console
+          </a>
+        )}
       <QueryState query={status}>
-        {bulb.bulb_code === "LG001" && config?.stage2_enabled && <h3 className="gateway-source-heading">Latest device report</h3>}
-        {status.data?.unavailable && <p role="status">Firebase readings are temporarily unavailable.</p>}
+        {bulb.hardware_id === "LG001" && config?.stage2_enabled && (
+          <h3 className="gateway-source-heading">Latest device report</h3>
+        )}
+        {status.data?.unavailable && (
+          <p role="status">Firebase readings are temporarily unavailable.</p>
+        )}
         {status.data && (
           <div className="reading-summary">
             <Status value={status.data.latest?.status} />
-            {!config?.demo && <>
-              <span>Current (A) <strong>{number(status.data.latest?.amps, 3)}</strong></span>
-              <span>Voltage (V) <strong>{number(status.data.latest?.volts, 2)}</strong></span>
-              <span>Power (W) <strong>{number(status.data.latest?.watts, 2)}</strong></span>
-              <span>Last reported <strong>{stamp(status.data.latest?.recorded_at)}</strong></span>
-              {status.data.latest?.simulated && <span className="demo-tag">Simulated reading</span>}
-            </>}
+            {!config?.demo && (
+              <>
+                <span>
+                  Current (A){" "}
+                  <strong>{number(status.data.latest?.amps, 3)}</strong>
+                </span>
+                <span>
+                  Voltage (V){" "}
+                  <strong>{number(status.data.latest?.volts, 2)}</strong>
+                </span>
+                <span>
+                  Power (W){" "}
+                  <strong>{number(status.data.latest?.watts, 2)}</strong>
+                </span>
+                <span>
+                  Last reported{" "}
+                  <strong>{stamp(status.data.latest?.recorded_at)}</strong>
+                </span>
+                {status.data.latest?.simulated && (
+                  <span className="demo-tag">Simulated reading</span>
+                )}
+              </>
+            )}
             <span>
               Lifetime meter reading:{" "}
               <strong>
-                {number(status.data.latest?.units_consumed, 3)} {status.data.latest?.units_consumed != null && "kWh"}
+                {number(status.data.latest?.units_consumed, 3)}{" "}
+                {status.data.latest?.units_consumed != null && "kWh"}
               </strong>
             </span>
             <span>
@@ -273,7 +322,12 @@ function BulbDetail({ bulb, onClose }) {
             <thead>
               <tr>
                 <th>Reported at</th>
-                {!config?.demo && <><th>Status</th><th>Current (A)</th></>}
+                {!config?.demo && (
+                  <>
+                    <th>Status</th>
+                    <th>Current (A)</th>
+                  </>
+                )}
                 <th>Meter (kWh)</th>
                 <th>Increment (kWh)</th>
                 <th>Cost</th>
@@ -283,10 +337,17 @@ function BulbDetail({ bulb, onClose }) {
               {energy.data?.data.map((r) => (
                 <tr key={r.id}>
                   <td>{stamp(r.reading_timestamp)}</td>
-                  {!config?.demo && <>
-                    <td><Status value={r.reading?.status} /> {r.reading?.simulated && <small className="block-muted">Simulated</small>}</td>
-                    <td>{number(r.reading?.amps, 3)}</td>
-                  </>}
+                  {!config?.demo && (
+                    <>
+                      <td>
+                        <Status value={r.reading?.status} />{" "}
+                        {r.reading?.simulated && (
+                          <small className="block-muted">Simulated</small>
+                        )}
+                      </td>
+                      <td>{number(r.reading?.amps, 3)}</td>
+                    </>
+                  )}
                   <td>
                     {number(r.raw_value, 3)}{" "}
                     <span className="quiet-label">
@@ -306,7 +367,9 @@ function BulbDetail({ bulb, onClose }) {
         <Pagination meta={energy.data?.pagination} onPage={setPage} />
       </QueryState>
       <p className="helper">
-        Status-based estimates use rated watts × observed ON hours ÷ 1,000. Gateway events count completed ON-to-OFF pairs. Older periodic ON readings count gaps up to 10 seconds. Costs use the current rate.
+        Status-based estimates use rated watts × observed ON hours ÷ 1,000.
+        Gateway events count completed ON-to-OFF pairs. Older periodic ON
+        readings count gaps up to 10 seconds. Costs use the current rate.
       </p>
     </Modal>
   );
@@ -344,6 +407,7 @@ export function BulbsPage() {
         "Status",
         "Current A",
         "Simulated",
+        "Energy allocation",
         "kWh",
         "Cost INR",
         "Last updated",
@@ -355,6 +419,7 @@ export function BulbsPage() {
         b.status,
         b.reading?.amps,
         b.reading?.simulated,
+        b.reading?.allocation,
         b.units_consumed,
         b.total_cost,
         b.last_updated,
@@ -450,19 +515,20 @@ export function BulbsPage() {
                   <th>Units consumed</th>
                   <th>Electricity cost</th>
                   <th>Last reported</th>
+                  <th>History</th>
                 </tr>
               </thead>
               <tbody>
                 {query.data?.data.map((b) => (
                   <tr key={b.id}>
                     <td>
-                      <button
+                      <Link
                         className="bulb-id"
-                        onClick={() => setSelected(b)}
+                        to={"/bulbs/" + b.id + "/overview"}
                       >
                         <Lightbulb size={15} />
                         {b.bulb_code}
-                      </button>
+                      </Link>
                     </td>
                     <td>{b.bulb_name}</td>
                     <td>
@@ -470,11 +536,26 @@ export function BulbsPage() {
                     </td>
                     <td>
                       <Status value={b.status} />
-                      {b.reading?.simulated && <small className="block-muted">Simulated</small>}
+                      {b.reading?.scope === "group" && (
+                        <small className="block-muted">
+                          Shared sensor · individual state unknown
+                        </small>
+                      )}
+                      {b.reading?.simulated && (
+                        <small className="block-muted">Simulated</small>
+                      )}
                     </td>
-                    {!config?.demo && <td className="numeric">{number(b.reading?.amps, 3)}</td>}
+                    {!config?.demo && (
+                      <td className="numeric">{number(b.reading?.amps, 3)}</td>
+                    )}
                     <td className="numeric">
-                      {number(b.units_consumed, 6)} {b.units_consumed != null && <small>kWh</small>}
+                      {number(b.units_consumed, 6)}{" "}
+                      {b.units_consumed != null && <small>kWh</small>}
+                      {b.reading?.scope === "group" && (
+                        <small className="block-muted">
+                          Estimated share by installed watts
+                        </small>
+                      )}
                     </td>
                     <td className="numeric">{currency(b.total_cost)}</td>
                     <td className="timestamp">
@@ -484,6 +565,15 @@ export function BulbsPage() {
                           300000 && (
                           <span className="stale-label">No recent report</span>
                         )}
+                    </td>
+                    <td>
+                      <Button
+                        variant="secondary"
+                        onClick={() => setSelected(b)}
+                        aria-label={"Report history for " + b.bulb_code}
+                      >
+                        Report history
+                      </Button>
                     </td>
                   </tr>
                 ))}
@@ -498,7 +588,8 @@ export function BulbsPage() {
       </section>
       <div className="monitoring-note">
         <Radio size={15} />
-        Status refreshes every 30 seconds. Energy and cost include estimates from rated wattage and reported ON time.
+        Status refreshes every 30 seconds. Energy and cost include estimates
+        from rated wattage and reported ON time.
       </div>
       {selected && (
         <BulbDetail bulb={selected} onClose={() => setSelected(null)} />

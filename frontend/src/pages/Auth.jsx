@@ -57,7 +57,9 @@ export default function Auth({
   pending = false,
 }) {
   const { user, setUser, config } = useApp();
-  const localReview = config?.stage2_local_review === true && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+  const localReview =
+    config?.stage2_local_review === true &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
   const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState(false),
     [busy, setBusy] = useState(false),
@@ -70,10 +72,7 @@ export default function Auth({
     designation: "",
     contact_number: "",
   });
-  if (user)
-    return (
-      <Navigate to={user.role === "MODERATOR" && admin ? "/admin" : "/"} replace />
-    );
+  if (user) return <Navigate to="/" replace />;
   const update = (e) => setForm({ ...form, [e.target.name]: e.target.value });
   const submit = async (e) => {
     e.preventDefault();
@@ -84,12 +83,15 @@ export default function Auth({
         await api.post("/auth/register", form);
         navigate("/pending");
       } else {
-        const r = await api.post(admin ? "/auth/moderator-login" : "/auth/login", {
-          email: form.email,
-          password: form.password,
-        });
+        const r = await api.post(
+          admin ? "/auth/moderator-login" : "/auth/login",
+          {
+            email: form.email,
+            password: form.password,
+          },
+        );
         setUser(r.data.user);
-        navigate(admin ? "/admin" : "/");
+        navigate("/");
         toast.success(`Welcome, ${r.data.user.full_name.split(" ")[0]}`);
       }
     } catch (e) {
@@ -146,9 +148,9 @@ export default function Auth({
               </div>
               <h2>Request received.</h2>
               <p className="auth-subtitle">
-                Your registration has been submitted successfully. A
-                moderator will review your request before you can access the
-                monitoring dashboard.
+                Your registration has been submitted successfully. A moderator
+                will review your request before you can access the monitoring
+                dashboard.
               </p>
               <div className="pending-note">
                 <span className="status pending">
@@ -329,10 +331,16 @@ export default function Auth({
               </p>
               {!register && (config?.demo || localReview) && (
                 <div className="demo-login">
-                  <span>{localReview ? "LOCAL GATEWAY SIMULATION" : "EXPLORE THE DEMO"}</span>
+                  <span>
+                    {localReview
+                      ? "LOCAL GATEWAY SIMULATION"
+                      : "EXPLORE THE DEMO"}
+                  </span>
                   <p>
-                    Try the {admin ? "moderator" : "monitoring"} experience
-                    with {localReview ? "a simulated LG001 gateway." : "sample data."}
+                    Try the {admin ? "moderator" : "monitoring"} experience with{" "}
+                    {localReview
+                      ? "a simulated LG001 gateway."
+                      : "sample data."}
                   </p>
                   <Button
                     variant="secondary"
@@ -344,7 +352,11 @@ export default function Auth({
                         email: admin
                           ? "moderator@candela.example"
                           : "admin@candela.example",
-                        password: localReview ? "CandelaReview!2026" : admin ? "DemoAdmin!2026" : "DemoUser!2026",
+                        password: localReview
+                          ? "CandelaReview!2026"
+                          : admin
+                            ? "DemoAdmin!2026"
+                            : "DemoUser!2026",
                       });
                       setError("");
                     }}

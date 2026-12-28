@@ -4,6 +4,8 @@
 #include "Watchdog.h"
 #include "CaptureWindow.h"
 #include <LittleFS.h>
+#include <Preferences.h>
+#include <atomic>
 #include <esp_partition.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -18,7 +20,31 @@ struct BoardCapture {
   uint16_t readAdc(int pin) const { return analogRead(pin); }
   const char *relayOutput() const { return relay::output(); }
 };
-constexpr uint32_t intervalMs=30000;
+// The ADC waveform remains 400 readings at 2 kHz. Only the spacing between windows changes.
+static std::atomic<uint32_t> normalSeconds{30}, diagnosticSeconds{5}, pendingCount{0}, dropped{0}, rejected{0};
+static std::atomic<uint32_t> burstEndTick{0};
+static Preferences settings;
+static bool writableSettings=false;
+inline uint32_t captureSeconds() {
+  const uint32_t until=burstEndTick.load();
+  if(until && int32_t(until-millis())>0)return diagnosticSeconds.load();
+  uint32_t expired=until;
+  if(expired)burstEndTick.compare_exchange_strong(expired,0);
+  return normalSeconds.load();
+}
+inline bool configure(int64_t normal,int64_t burst,int64_t expires,int64_t serverNow) {
+  if(normal<5 || normal>60 || burst<2 || burst>10 || expires<0 || !writableSettings)return false;
+  const int64_t left=expires-serverNow;
+  if(left>600000)return false;
+  if(normalSeconds.load()!=normal){
+    if(settings.putUInt("normal",uint32_t(normal))!=sizeof(uint32_t))return false;
+    normalSeconds.store(uint32_t(normal));
+  }
+  diagnosticSeconds.store(uint32_t(burst));
+  burstEndTick.store(left>0 ? millis()+uint32_t(left) : 0);
+  return true;
+}
+
 // Initialize a fresh storage partition only if all its bytes are erased.
 inline bool mountQueue() {
   if (!LittleFS.begin(false,"/lgfs")) {
@@ -45,15 +71,26 @@ inline void task(void*) {
     if(captureWindow(f,board)){
       xSemaphoreTake(mutex,portMAX_DELAY);
       const bool ok=queue.append(f);
+      if(ok)pendingCount.fetch_add(1);else dropped.fetch_add(1);
       xSemaphoreGive(mutex);
       if(!ok)Serial.println("[CT] Queue full or storage unavailable; new window dropped");
-    } else Serial.println("[CT] Timing or relay transition invalidated window");
-    vTaskDelay(pdMS_TO_TICKS(intervalMs));
+    } else { rejected.fetch_add(1); Serial.println("[CT] Timing or relay transition invalidated window"); }
+    const uint32_t last=millis();
+    while(millis()-last<captureSeconds()*1000u){
+      wd::sampleProgress();
+      vTaskDelay(pdMS_TO_TICKS(250));
+    }
   }
 }
 inline bool begin(uint32_t bootNumber,uint32_t bootSalt) {
   if(CT_ADC_PIN<0)return true;
   if(!mountQueue())return false;
+  const int count=queue.size();
+  if(count<0)return false;
+  pendingCount.store(uint32_t(count));
+  writableSettings=settings.begin("lgctcapture",false);
+  const uint32_t normal=writableSettings?settings.getUInt("normal",30):30;
+  normalSeconds.store(normal>=5 && normal<=60 ? normal : 30);
   boot=bootNumber;salt=bootSalt; mutex=xSemaphoreCreateMutex();
   if(!mutex)return false;
   analogReadResolution(12);analogSetPinAttenuation(CT_ADC_PIN,ADC_11db);
@@ -65,6 +102,6 @@ inline int peek(waveform::Frame& f){
   xSemaphoreTake(mutex,portMAX_DELAY);int result=queue.peek(f);xSemaphoreGive(mutex);return result;
 }
 inline bool acknowledge(const waveform::Frame& f,const char *id){
-  xSemaphoreTake(mutex,portMAX_DELAY);bool ok=queue.acknowledge(f,id);xSemaphoreGive(mutex);return ok;
+  xSemaphoreTake(mutex,portMAX_DELAY);bool ok=queue.acknowledge(f,id);if(ok)pendingCount.fetch_sub(1);xSemaphoreGive(mutex);return ok;
 }
 }

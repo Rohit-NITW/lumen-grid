@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChartNoAxesCombined, ChevronDown } from "lucide-react";
 import { useApp, useQuery } from "../context";
 import {
@@ -10,9 +10,14 @@ import {
 } from "../components/UI";
 import { TrendChart, StatusChart, ConsumptionBar } from "../components/Charts";
 export default function Analytics() {
-  const { range, config } = useApp(),
-    [location, setLocation] = useState(""),
+  const {
+      range,
+      config,
+      selectedLocation: location,
+      setSelectedLocation: setLocation,
+    } = useApp(),
     [division, setDivision] = useState("");
+  useEffect(() => setDivision(""), [location]);
   const query = useQuery(
     "/analytics/consumption",
     { ...range, location_id: location, division_id: division },
@@ -28,7 +33,11 @@ export default function Analytics() {
       <PageHeading
         eyebrow="MEASURE. UNDERSTAND. OPTIMIZE."
         title="Energy analytics"
-        subtitle={config?.stage2_enabled ? "Energy and cost include rated-power estimates from observed ON time. LG001 uses calibrated CT captures where available and earlier device reports for its prior history." : "Consumption includes rated-power estimates for bulbs reporting ON/OFF status. Gateway events use verified ON-to-OFF pairs. Older readings use intervals up to 10 seconds."}
+        subtitle={
+          config?.stage2_enabled
+            ? "Energy and cost include rated-power estimates from observed ON time. Matched groups use calibrated CT captures and earlier device reports. Shared group energy is counted once. Bulb shares use the currently registered watts."
+            : "Consumption includes rated-power estimates for bulbs reporting ON/OFF status. Gateway events use verified ON-to-OFF pairs. Older readings use intervals up to 10 seconds."
+        }
       >
         <span className="analysis-badge">
           <ChartNoAxesCombined size={17} />

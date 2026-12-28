@@ -31,11 +31,35 @@
             },
             "$other": {
               ".validate": "false"
+            },
+            "capture": {
+              ".validate": "newData.hasChildren(['version', 'normalSeconds', 'effectiveSeconds', 'queued', 'dropped', 'invalidWindows'])",
+              "version": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 2147483647"
+              },
+              "normalSeconds": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 5 && newData.val() <= 60"
+              },
+              "effectiveSeconds": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 2 && newData.val() <= 60"
+              },
+              "queued": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 128"
+              },
+              "dropped": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 4294967295"
+              },
+              "invalidWindows": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 4294967295"
+              },
+              "$other": {
+                ".validate": false
+              }
             }
           },
           "command": {
             ".read": "(auth != null && root.child('gatewayRegistry/LG001').child('enabled').val() === true && root.child('gatewayRegistry/LG001').child('writerUid').isString() && auth.uid === root.child('gatewayRegistry/LG001').child('writerUid').val()) || (auth != null && root.child('gatewayRegistry/LG001').child('enabled').val() === true && root.child('gatewayRegistry/LG001').child('writerUid').isString() && auth.uid !== root.child('gatewayRegistry/LG001').child('writerUid').val() && root.child('relayOperators/LG001').child(auth.uid).val() === true)",
-            ".write": "auth != null && root.child('gatewayRegistry/LG001').child('enabled').val() === true && root.child('gatewayRegistry/LG001').child('writerUid').isString() && auth.uid !== root.child('gatewayRegistry/LG001').child('writerUid').val() && root.child('relayOperators/LG001').child(auth.uid).val() === true && newData.exists()",
+            ".write": "(auth != null && root.child('gatewayRegistry/LG001').child('enabled').val() === true && root.child('gatewayRegistry/LG001').child('writerUid').isString() && auth.uid !== root.child('gatewayRegistry/LG001').child('writerUid').val() && root.child('relayOperators/LG001').child(auth.uid).val() === true && newData.exists()) && (newData.child('mode').val() === 'TEST' || (auth.token.lumengridRelayServer === true && root.child('relayCommissioning/LG001/RLY1/ctId').val() === 'CT1' && root.child('relayCommissioning/LG001/RLY1/manual').val() === true))",
             ".validate": "newData.hasChildren(['commandId', 'deviceId', 'relay', 'state', 'issuedAt', 'mode', 'session', 'sequence', 'expiresAt']) && newData.child('mode').val() === root.child('relayStage1/LG001/RLY1/health').child('mode').val() && newData.child('session').val() === root.child('relayStage1/LG001/RLY1/health').child('session').val() && root.child('relayStage1/LG001/RLY1/health').child('lastSeen').val() <= now && root.child('relayStage1/LG001/RLY1/health').child('lastSeen').val() > now - 3 * root.child('relayStage1/LG001/RLY1/health').child('heartbeatMs').val() && newData.child('expiresAt').val() > now && newData.child('expiresAt').val() <= now + root.child('relayStage1/LG001/RLY1/health').child('commandTimeoutMs').val() && !root.child('relayStage1/LG001/RLY1/acknowledgements').child(newData.child('mode').val()).child(newData.child('commandId').val()).exists() && (!data.exists() || newData.child('commandId').val() !== data.child('commandId').val()) && (((!data.exists() || data.child('session').val() !== newData.child('session').val()) && newData.child('sequence').val() === 1) || (data.exists() && data.child('session').val() === newData.child('session').val() && newData.child('sequence').val() === data.child('sequence').val() + 1 && (data.child('expiresAt').val() <= now || (root.child('relayStage1/LG001/RLY1/acknowledgements').child(data.child('mode').val()).child(data.child('commandId').val()).child('session').val() === data.child('session').val() && root.child('relayStage1/LG001/RLY1/acknowledgements').child(data.child('mode').val()).child(data.child('commandId').val()).child('sequence').val() === data.child('sequence').val()))))",
             "commandId": {
               ".validate": "newData.isString() && newData.val().matches(/^[-a-zA-Z0-9_]{20}$/)"
@@ -202,6 +226,56 @@
           }
         }
       }
+    },
+    "automationPrograms": {
+      "$device": {
+        "$relay": {
+          ".read": "auth != null && root.child('gatewayRegistry').child($device).child('enabled').val() === true && root.child('gatewayRegistry').child($device).child('writerUid').val() === auth.uid"
+        }
+      }
+    },
+    "automationReceipts": {
+      "$device": {
+        "$relay": {
+          ".write": "auth != null && root.child('gatewayRegistry').child($device).child('enabled').val() === true && root.child('gatewayRegistry').child($device).child('writerUid').val() === auth.uid && newData.exists()",
+          ".validate": "newData.hasChildren(['deviceId','relayId','generation','mode','receivedAt','result']) && newData.child('generation').val() === root.child('automationPrograms').child($device).child($relay).child('generation').val() && newData.child('mode').val() === root.child('automationPrograms').child($device).child($relay).child('mode').val()",
+          "deviceId": {
+            ".validate": "newData.val() === $device"
+          },
+          "relayId": {
+            ".validate": "newData.val() === $relay"
+          },
+          "mode": {
+            ".validate": "newData.val() === 'TEST' || newData.val() === 'LIVE'"
+          },
+          "generation": {
+            ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() % 1 === 0"
+          },
+          "receivedAt": {
+            ".validate": "newData.val() === now"
+          },
+          "result": {
+            ".validate": "newData.val() === 'STORED'"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "stage2Capture": {
+      "LG001": {
+        "RLY1": {
+          "CT1": {
+            ".read": "(auth != null && root.child('gatewayRegistry/LG001').child('enabled').val() === true && root.child('gatewayRegistry/LG001').child('writerUid').isString() && auth.uid === root.child('gatewayRegistry/LG001').child('writerUid').val()) || (auth != null && root.child('gatewayRegistry/LG001').child('enabled').val() === true && root.child('gatewayRegistry/LG001').child('writerUid').isString() && auth.uid !== root.child('gatewayRegistry/LG001').child('writerUid').val() && root.child('relayOperators/LG001').child(auth.uid).val() === true)",
+            ".write": false
+          }
+        }
+      }
+    },
+    "relayCommissioning": {
+      ".read": false,
+      ".write": false
     }
   }
 }

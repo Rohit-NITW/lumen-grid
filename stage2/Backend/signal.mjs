@@ -61,6 +61,21 @@ export function calibrate(off, on, reference) {
   return {
     noise,
     baseline,
+    statistics: {
+      meanOff: off.reduce((sum, v) => sum + v, 0) / off.length,
+      meanOn: on.reduce((sum, v) => sum + v, 0) / on.length,
+      medianOff: noise,
+      medianOn: baseline,
+      offRange: low - Math.min(...off),
+      onRange: Math.max(...on) - high,
+      separation: span,
+      separationToSpread:
+        span / Math.max(1, low - Math.min(...off), Math.max(...on) - high),
+      quality:
+        span > 3 * Math.max(1, low - Math.min(...off), Math.max(...on) - high)
+          ? "High separation"
+          : "Accepted separation",
+    },
     offThreshold: low + span / 3,
     onThreshold: low + (span * 2) / 3,
     referenceAmps: reference ?? null,

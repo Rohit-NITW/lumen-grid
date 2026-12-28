@@ -19,6 +19,12 @@ export const User = define(
     password_hash: str(),
     designation: str(100),
     contact_number: str(25),
+    access_role: { type: D.TEXT },
+    denied_permissions: {
+      type: D.ARRAY(D.TEXT),
+      defaultValue: [],
+      allowNull: false,
+    },
     role: { ...str(10), defaultValue: "ADMIN" },
     approval_status: { ...str(10), defaultValue: "PENDING" },
   },
@@ -39,6 +45,9 @@ export const ApprovalHistory = define("approval_history", {
 });
 export const Location = define("locations", {
   location_name: str(100),
+  municipality: D.TEXT,
+  zone: D.TEXT,
+  ward: D.TEXT,
   description: { type: D.TEXT },
   created_at: date(),
 });
@@ -62,6 +71,14 @@ export const Bulb = define("bulbs", {
   controller_id: { type: D.STRING(80), allowNull: true },
   bulb_name: str(100),
   bulb_code: { ...str(40), unique: true },
+  hardware_id: D.STRING(80),
+  group_id: D.INTEGER,
+  expected_current: D.DECIMAL,
+  bulb_type: D.STRING(80),
+  manufacturer: D.STRING(100),
+  notes: D.TEXT,
+  archived_at: D.DATE,
+  revision: { type: D.INTEGER, defaultValue: 1 },
   wattage: { type: D.INTEGER, allowNull: false },
   installation_date: { type: D.DATEONLY, allowNull: false },
   is_active: { type: D.BOOLEAN, allowNull: false, defaultValue: true },

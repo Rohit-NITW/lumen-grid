@@ -19,6 +19,18 @@ try {
   await env.withSecurityRulesDisabled(async c=>set(ref(c.database()),{
     gatewayRegistry:{LG001:{enabled:true,writerUid:"board-lg001"}},relayOperators:{LG001:{"operator-one":true}}}));
   await assertSucceeds(write(device,"health",health()));
+  const capture={version:3,normalSeconds:30,effectiveSeconds:5,queued:2,dropped:1,invalidWindows:0};
+  await assertSucceeds(write(device,"health",{...health(),capture}));
+  await assertFails(write(device,"health",{...health(),capture:{...capture,queued:129}}));
+  await assertFails(write(device,"health",{...health(),capture:{...capture,effectiveSeconds:1}}));
+  const settings="stage2Capture/LG001/RLY1/CT1";
+  await env.withSecurityRulesDisabled(c=>set(ref(c.database(),settings),{version:3,normalSeconds:30,diagnosticSeconds:5,expiresAt:0}));
+  await assertSucceeds(get(ref(device,settings)));
+  await assertFails(set(ref(device,settings),{normalSeconds:1}));
+  await assertFails(set(ref(operator,settings),{normalSeconds:10}));
+  await assertFails(get(ref(outsider,settings)));
+  await assertFails(get(ref(guest,settings)));
+
   await assertFails(write(device,"health",{...health(),output:"ON"}));
   await assertFails(write(operator,"health",health()));
   await assertFails(get(ref(guest,base+"/health")));
@@ -45,5 +57,21 @@ try {
   await assertSucceeds(write(operator,"websiteTest",{commandId:a,deviceId:"LG001",relay:"RLY1",mode:"WEB_ONLY",state:"OFF",issuedAt:serverTimestamp()}));
   await assertFails(set(ref(operator,"relayStage1/LG002/RLY1/command"),msg(a,1,"ON")));
   await assertSucceeds(get(ref(operator,base+"/acknowledgements/TEST/"+a)));
+  // A registered operator with an online LIVE gateway still needs private channel enrollment and a trusted command writer.
+  const secondSession="00000002-a1b2c3d4-00000001";
+  const lh={...health(),mode:"LIVE",output:"OFF",session:secondSession};
+  const live={...msg("-ExampleRelayCmd0003",1,"OFF"),mode:"LIVE",session:secondSession};
+  const scoped=env.authenticatedContext("operator-one",{lumengridRelayServer:true}).database();
+  const enrollment="relayCommissioning/LG001/RLY1";
+  await assertSucceeds(write(device,"health",lh));
+  await assertFails(set(ref(operator,enrollment),{ctId:"CT1",manual:true}));
+  await assertFails(write(scoped,"command",live));
+  await env.withSecurityRulesDisabled(c=>set(ref(c.database(),enrollment),{ctId:"CT2",manual:true}));
+  await assertFails(write(scoped,"command",live));
+  await env.withSecurityRulesDisabled(c=>set(ref(c.database(),enrollment),{ctId:"CT1",manual:true}));
+  await assertFails(write(operator,"command",live));
+  await assertFails(write(device,"command",live));
+  await assertSucceeds(write(scoped,"command",live));
+  console.log("LIVE relay enrollment, exact CT, trusted command writer and TEST mode guards passed.");
   console.log("LG001 role, validation, duplicate, ownership and read checks passed in the RTDB emulator.");
 } finally { await env.cleanup(); }

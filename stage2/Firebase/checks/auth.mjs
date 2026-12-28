@@ -32,6 +32,7 @@ try {
   await env.withSecurityRulesDisabled(c=>set(ref(c.database()),{
     gatewayRegistry:{LG001:{enabled:true,writerUid:gateway.localId}},
     relayOperators:{LG001:{[operator.localId]:true}},
+    relayCommissioning:{LG001:{RLY1:{ctId:"CT1",manual:true,automatic:true}}},
   }));
   const health='relayStage1/LG001/RLY1/health';
   const body={session:'00000001-00000002-00000003',mode:'TEST',output:'DISABLED',heartbeatMs:15000,commandTimeoutMs:20000,lastSeen:{'.sv':'timestamp'}};

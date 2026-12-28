@@ -1,4 +1,5 @@
 #include "Gateway.h"
+#include "OfflineSchedule.h"
 #include "Acquisition.h"
 #include "Cellular.h"
 #include "RelayControl.h"
@@ -72,7 +73,8 @@ String token, lastKey;
 bool transportFault = false;
 int64_t tokenUntil=0, lastSignIn=-100000, clockSyncAt=-100000000, sampleSent=0, serverSample=0, firstSeen=0, nextHeartbeat=0, nextPoll=0;
 const char *stamp = "{\".sv\":\"timestamp\"}";
-constexpr const char *base = "/relayStage1/LG001/RLY1/";
+String relayPath() { return String("/") + DEVICE_ID + "/" + RELAY_ID; }
+String ctPath() { return relayPath() + "/" + CT_ID; }
 bool validReceipt(const Receipt &r) {
   if (r.magic!=recordMagic || r.sequence==0 || r.processedAt<=0 ||
       r.id[20] || r.session[26] || r.mode[4] || r.state[3] || r.output[8] || r.result[15]) return false;
@@ -100,7 +102,7 @@ bool saveReceipt() {
 }
 int db(const char *method,const String &path,const String &payload,String &body,bool silent=false) {
   wd::progress(wd::Database);
-  String target = String(base)+path+".json?auth="+token;
+  String target = String("/relayStage1")+relayPath()+"/"+path+".json?auth="+token;
   if (silent) target += "&print=silent";
   int status = cell::request(method,target,payload,body);
   if (status<0) transportFault=true;
@@ -138,18 +140,53 @@ int64_t upperNow() {
   // The server generated lastSeen between send and response. Allow a small oscillator margin.
   return serverSample+elapsed+elapsed/1000+50;
 }
+unsigned long appliedCaptureVersion=0;
+bool extendedHealth=true;
+int64_t nextCapturePoll=0;
+bool pollCaptureSettings() {
+  nextCapturePoll=nowMs()+30000;
+  String reply;
+  wd::progress(wd::Database);
+  const String url=String("/stage2Capture")+ctPath()+".json?auth="+token;
+  const int code=cell::request("GET",url,"",reply);
+  if(code<0){transportFault=true;return false;}
+  if(code!=200 || reply=="null")return true;
+  Json request(reply);
+  const int64_t version=request.integer("version");
+  if(version<=0 || version>2147483647 || sessionStale())return true;
+  if(acquisition::configure(request.integer("normalSeconds"),request.integer("diagnosticSeconds"),
+      request.integer("expiresAt"),upperNow()))appliedCaptureVersion=unsigned(version);
+  return true;
+}
 bool heartbeat(bool first) {
   if (!first && sessionStale()) return false;
   const int64_t sent=nowMs();
   String payload=String("{\"session\":")+quote(sessionId)+",\"mode\":"+quote(relay::mode())+
     ",\"output\":"+quote(relay::output())+",\"heartbeatMs\":"+String(HEARTBEAT_INTERVAL)+
     ",\"commandTimeoutMs\":"+String(COMMAND_TIMEOUT)+",\"lastSeen\":"+stamp+"}";
+  if(acquisition::mutex && extendedHealth){
+    payload.remove(payload.length()-1);
+    payload+=String(",\"capture\":{\"version\":")+String(appliedCaptureVersion)+
+      ",\"normalSeconds\":"+String(acquisition::normalSeconds.load())+
+      ",\"effectiveSeconds\":"+String(acquisition::captureSeconds())+
+      ",\"queued\":"+String(acquisition::pendingCount.load())+
+      ",\"dropped\":"+String(acquisition::dropped.load())+
+      ",\"invalidWindows\":"+String(acquisition::rejected.load())+"}}";
+  }
   String body;
-  if (db("PUT","health",payload,body)!=200) return false;
+  const int healthCode=db("PUT","health",payload,body);
+  if(healthCode!=200){
+    if(extendedHealth && (healthCode==400 || healthCode==401 || healthCode==403)){
+      extendedHealth=false; // Keep compatibility with deployed Stage 1 health schemas.
+      Serial.println("[CT] Retrying standard heartbeat without optional diagnostic fields");
+    }
+    return false;
+  }
   Json j(body);
   int64_t t=j.integer("lastSeen");
   if (t<1700000000000LL || !equal(j.str("session"),sessionId) || nowMs()-sent>=HEARTBEAT_INTERVAL ||
       (!first && (sessionStale() || t<serverSample))) { Serial.println("[TIME] Unusable heartbeat time; opening a fresh session"); return false; }
+  offline::trust(t);
   sampleSent=sent; serverSample=t; if (first) firstSeen=t;
   nextHeartbeat=sent+HEARTBEAT_INTERVAL;
   return true;
@@ -202,14 +239,14 @@ bool pollCommand() {
   const char *id=j.str("commandId"), *state=j.str("state"), *target=j.str("session");
   if (!keyOK(id)) return false;
   if (sessionStale()) return false;
-  if (!equal(j.str("deviceId"),DEVICE_ID) || !equal(j.str("relay"),"RLY1") ||
+  if (!equal(j.str("deviceId"),DEVICE_ID) || !equal(j.str("relay"),RELAY_ID) ||
       !equal(j.str("mode"),relay::mode()) || !equal(target,sessionId)) {
     lastKey=id; Serial.println("[COMMAND] Ignored another target, mode or session"); return true;
   }
   int64_t seq=j.integer("sequence"), issued=j.integer("issuedAt"), expires=j.integer("expiresAt");
   if (seq<=0 || seq>2147483647LL || !stateOK(state)) { lastKey=id; Serial.println("[COMMAND] Invalid sequence or state"); return true; }
   if ((uint32_t)seq<=highSequence) { lastKey=id; return true; }
-  Serial.printf("[COMMAND] %s %s RLY1 %s, ID %s\n",DEVICE_ID,relay::mode(),state,id);
+  Serial.printf("[COMMAND] %s %s %s %s, ID %s\n",DEVICE_ID,relay::mode(),RELAY_ID,state,id);
   wd::progress(wd::Relay);
   highSequence=(uint32_t)seq; lastKey=id;
   pending={}; pending.magic=recordMagic; pending.sequence=highSequence;
@@ -223,7 +260,7 @@ bool pollCommand() {
   if (pendingSaved) {
     if (!valid) result="INVALID";
     else if (sessionStale() || upperNow()>=expires) result="EXPIRED";
-    else result=relay::apply(state);
+    else result=offline::manual(state);
   }
   copyTo(pending.result,result); copyTo(pending.output,relay::output());
   // Without an outcome commit, retain the durable INTERRUPTED record and report that
@@ -257,7 +294,7 @@ bool uploadWaveform() {
 
   char id[27];
   waveform::key(f,id);
-  const String channel=String("/")+DEVICE_ID+"/RLY1/CT1.json";
+  const String channel=ctPath()+".json";
   String reply;
   wd::progress(wd::Database);
   if(frameToSend!=id) {
@@ -279,7 +316,7 @@ bool uploadWaveform() {
   }
 
   const String bootId=String(id).substring(0,17);
-  String body="{\"deviceId\":"+quote(DEVICE_ID)+",\"relayId\":\"RLY1\",\"ctId\":\"CT1\",\"batchId\":"+quote(id)+",\"bootId\":"+quote(bootId.c_str())+
+  String body="{\"deviceId\":"+quote(DEVICE_ID)+",\"relayId\":"+quote(RELAY_ID)+",\"ctId\":"+quote(CT_ID)+",\"batchId\":"+quote(id)+",\"bootId\":"+quote(bootId.c_str())+
     ",\"sequence\":"+String(f.sequence)+",\"uptimeMs\":"+String((long long)f.uptimeMs)+",\"timeKnown\":"+(f.timestamp?"true":"false")+
     ",\"timestamp\":"+String((long long)f.timestamp)+",\"output\":"+quote(f.output)+",\"sampleRateHz\":2000,\"sampleCount\":400,\"adcBits\":12,\"samples\":[";
   for(unsigned i=0;i<waveform::sampleCount;i++){if(i)body+=',';body+=String(f.values[i]);}
@@ -291,6 +328,42 @@ bool uploadWaveform() {
   nextFramePoll=nowMs()+4000;
   return true;
 }
+int64_t nextProgramPoll=0;
+uint32_t receipted=0, loadedGeneration=0;
+enum class SchedulePoll { Version, Payload, Receipt };
+SchedulePoll schedulePoll=SchedulePoll::Version;
+bool pollProgram(){
+  if (!offline::storageReady) { nextProgramPoll=nowMs()+60000; return true; }
+  // One cellular exchange per worker turn allows relay commands and heartbeats between phases.
+  const String suffix=relayPath();
+  String body;
+  nextProgramPoll=nowMs()+20000;
+  wd::progress(wd::Database);
+  int http;
+  if(schedulePoll==SchedulePoll::Version){
+    http=cell::request("GET",String("/automationPrograms")+suffix+"/generation.json?auth="+token,"",body);
+    if(http==200 && body!="null"){
+      Json j(body);uint32_t g=0;
+      if(offline::u32(j.p,g)&&g&&g!=receipted){schedulePoll=SchedulePoll::Payload;nextProgramPoll=nowMs()+100;}
+    }
+  }else if(schedulePoll==SchedulePoll::Payload){
+    http=cell::request("GET",String("/automationPrograms")+suffix+".json?auth="+token,"",body);
+    schedulePoll=SchedulePoll::Version;
+    if(http==200){
+      Json j(body);timeline::Plan candidate{};
+      if(offline::decode(j.p,candidate)&&offline::install(candidate)){
+        loadedGeneration=candidate.generation;schedulePoll=SchedulePoll::Receipt;nextProgramPoll=nowMs()+100;
+      }
+    }
+  }else{
+    String receipt=String("{\"generation\":")+String(loadedGeneration)+",\"deviceId\":"+quote(DEVICE_ID)+",\"relayId\":"+quote(RELAY_ID)+",\"mode\":"+quote(relay::mode())+",\"result\":\"STORED\",\"receivedAt\":"+stamp+"}";
+    http=cell::request("PUT",String("/automationReceipts")+suffix+".json?auth="+token,receipt,body);
+    schedulePoll=SchedulePoll::Version;
+    if(http==200||http==204)receipted=loadedGeneration;
+  }
+  if(http<0){transportFault=true;return false;}
+  return true;
+}
 void worker(void*) {
   unsigned backoff=1000, transportFailures=0;
   bool online=false, commandServed=false;
@@ -300,6 +373,8 @@ void worker(void*) {
     else if (!cell::connected() || nowMs()>=tokenUntil || sessionStale()) ok=false;
     else if (pending.magic) { ok=deliverReceipt(); }
     else if (nowMs()>=nextHeartbeat) ok=heartbeat(false);
+    else if(acquisition::mutex && nowMs()>=nextCapturePoll && commandServed){commandServed=false;ok=pollCaptureSettings();}
+    else if(nowMs()>=nextProgramPoll && commandServed){commandServed=false;ok=pollProgram();}
     else if (nowMs()>=nextPoll && (!commandServed || nowMs()<nextFramePoll || !acquisition::mutex)) {
       commandServed=true;
       nextPoll=nowMs()+COMMAND_POLL_INTERVAL; ok=pollCommand();
@@ -326,12 +401,10 @@ void gatewayBegin() {
   Serial.printf("\nLUMENGRID - STAGE 2\nSINGLE-CHANNEL CT MONITOR\nDevice ID: %s\nOperating Mode: %s\n",DEVICE_ID,relay::mode());
   if (!relayReady) { Serial.println("[RELAY] Failed to set inactive output; control stopped"); return; }
   Serial.printf("[RELAY] Boot output %s\n",relay::output());
-  if (!equal(DEVICE_ID,"LG001")) {
-    Serial.println("[CONFIG] This release is assigned to LG001"); return;
-  }
   const bool canUpload = *EMAIL && *PASSWORD && *EXPECTED_UID && *API_KEY && *DB_HOST;
   if (!startJournal()) { Serial.println("[NVS] Relay journal unavailable; control stopped"); return; }
 
+  if (!offline::begin()) Serial.println("[SCHEDULE] Control inhibited. CT acquisition can continue.");
   if (!wd::begin(canUpload)) { Serial.println("[WDT] Setup failed; control stopped"); return; }
   if(!acquisition::begin(bootNumber,bootSalt)){Serial.println("[CT] Persistent acquisition unavailable; relay service stopped"); return;}
   Serial.printf("[CT] ADC1 GPIO%d acquisition enabled. Reported relay output: %s\n",CT_ADC_PIN,relay::output());

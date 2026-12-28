@@ -44,3 +44,7 @@ To reproduce the automated checks, select a Java 21 runtime (`java -version`), N
 
 
 For CT-only commissioning the operator can create an observed session with fresh TEST health and output DISABLED. The operator confirms the independently switched bench load at every capture. The backend stores the six observations and their source. An observed session issues zero relay commands. A successful TEST command handshake, when deliberately requested in the relay console, returns TEST_RECEIVED with output DISABLED. The GPIO contact state during boot and loss of power requires a physical check.
+
+### Physical command enrollment
+
+The supplied configuration leaves all physical command permissions off. Keep the `relayCommissioning` subtree empty through software-only tests. A future supervised hardware deployment requires matching private `ctId`, an approved `manual` flag, and independent approvals for `automatic` and `schedule` when those stages pass. Only the trusted backend and project administrators manage enrollment. LIVE commands from ordinary browser identities are denied. Follow the [hardware acceptance record](../../docs/HARDWARE_IDENTIFICATION.md) before any production change.

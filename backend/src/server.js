@@ -2,6 +2,7 @@ import { app, stage2, localReview } from "./app.js";
 import { config } from "./config/env.js";
 import { sequelize } from "./models/index.js";
 import { startFirebaseSync } from "./services/firebase.js";
+import { startAutomationSync } from "./services/automation.js";
 await sequelize.authenticate();
 let stopSync;
 if (!config.demo) {
@@ -18,6 +19,7 @@ if (!config.demo) {
   }
 }
 stage2?.start();
+const stopAutomation = stage2 ? startAutomationSync() : null;
 const server = app.listen(config.port, process.env.HOST || "0.0.0.0", () =>
   console.log(
     `Candela Technologies API ready on http://localhost:${config.port}`,
@@ -25,6 +27,7 @@ const server = app.listen(config.port, process.env.HOST || "0.0.0.0", () =>
 );
 async function shutdown() {
   server.close(async () => {
+    await stopAutomation?.();
     await stopSync?.();
     await stage2?.stop();
     await sequelize.close();

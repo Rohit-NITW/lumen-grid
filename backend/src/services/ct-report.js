@@ -1,10 +1,15 @@
 // The CT estimator only charges intervals covered by two timed captures, at most 90 s apart.
-const channel = "LG001/RLY1/CT1";
+
 const coverageMs = 90_000;
 const dayMs = 86_400_000;
 const istOffsetMs = 19_800_000;
 
-export function ctReport(store, range, simulated = false) {
+export function ctReport(
+  store,
+  range,
+  simulated = false,
+  channel = "LG001/RLY1/CT1",
+) {
   if (!store) return null;
   const first = store.one(
     "SELECT time FROM telemetry JOIN captures USING(channel,id) WHERE channel=? AND known=1 AND state IN ('ON','OFF') ORDER BY time,id LIMIT 1",
@@ -73,4 +78,15 @@ export function ctReport(store, range, simulated = false) {
       energy_consumed: units,
     })),
   };
+}
+
+export function ctReports(store, range, simulated) {
+  if (!store) return [];
+  return store
+    .all("SELECT DISTINCT channel FROM captures")
+    .flatMap(({ channel }) => {
+      const [device, relay, ct] = channel.split("/");
+      const result = ctReport(store, range, simulated, channel);
+      return result ? [{ device, relay, ct, ...result }] : [];
+    });
 }

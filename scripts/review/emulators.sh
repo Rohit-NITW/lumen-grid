@@ -2,11 +2,11 @@
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 cd "$REVIEW_DATA"
-cp "$REVIEW_ROOT/stage2/Firebase/database.rules.json" rules.json
+if [ ! -s "$REVIEW_DATA/rules.json" ]; then python3 "$REVIEW_ROOT/scripts/review/prepare-rules.py"; fi
 cat >firebase.json <<'JSON'
-{"database":[{"instance":"demo-candela-complete","rules":"rules.json"}],"emulators":{"singleProjectMode":true,"auth":{"host":"127.0.0.1","port":9199},"database":{"host":"127.0.0.1","port":9100},"hub":{"host":"127.0.0.1","port":4453},"logging":{"host":"127.0.0.1","port":4553},"ui":{"enabled":false}}}
+{"database":[{"instance":"demo-candela-platform","rules":"rules.json"}],"emulators":{"singleProjectMode":true,"auth":{"host":"127.0.0.1","port":9200},"database":{"host":"127.0.0.1","port":9101},"hub":{"host":"127.0.0.1","port":4454},"logging":{"host":"127.0.0.1","port":4554},"ui":{"enabled":false}}}
 JSON
-args=(--config "$REVIEW_DATA/firebase.json" --project demo-candela-complete --only auth,database --export-on-exit "$REVIEW_DATA/firebase-snapshot")
+args=(--config "$REVIEW_DATA/firebase.json" --project demo-candela-platform --only auth,database --export-on-exit "$REVIEW_DATA/firebase-snapshot")
 if [[ -f "$REVIEW_DATA/firebase-snapshot/firebase-export-metadata.json" ]]; then
   args+=(--import "$REVIEW_DATA/firebase-snapshot")
 fi

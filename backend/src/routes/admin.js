@@ -1,11 +1,13 @@
 import { Router } from "express";
 import { z } from "zod";
 import { User, ApprovalHistory, sequelize } from "../models/index.js";
-import { authenticate, requireModerator } from "../middleware/auth.js";
+import { permit } from "../middleware/access.js";
+import { accessRoles, permissions, effectiveRole } from "../services/roles.js";
+import { authenticate } from "../middleware/auth.js";
 import { ApiError } from "../middleware/errors.js";
 import { idSchema, pagination, meta } from "../services/validation.js";
 export const adminRouter = Router();
-adminRouter.use(authenticate, requireModerator);
+adminRouter.use(authenticate, permit("users.manage"));
 async function listUsers(req, res, pending = false) {
   const { page, limit, offset } = pagination(req.query);
   const status = pending
@@ -87,3 +89,63 @@ adminRouter.put("/users/:id/approve", (req, res) =>
 adminRouter.put("/users/:id/reject", (req, res) =>
   decide(req, res, "REJECTED"),
 );
+
+adminRouter.get("/roles", (_req, res) =>
+  res.json({ roles: accessRoles, permissions }),
+);
+adminRouter.put("/users/:id/access", async (req, res) => {
+  const id = idSchema.parse(req.params.id);
+  const input = z
+    .object({
+      role: z.enum(accessRoles),
+      denied: z
+        .array(z.enum(permissions.filter((p) => p !== "monitor")))
+        .max(permissions.length)
+        .default([]),
+    })
+    .strict()
+    .parse(req.body);
+  if (id === req.user.id)
+    throw new ApiError(
+      409,
+      "Ask another super administrator to change your access.",
+    );
+  await sequelize.transaction(async (transaction) => {
+    const target = await User.findByPk(id, {
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!target) throw new ApiError(404, "Account not found.");
+    if (target.role === "MODERATOR")
+      throw new ApiError(409, "The original moderator account is protected.");
+    if (target.approval_status !== "APPROVED")
+      throw new ApiError(
+        409,
+        "Approve the account before changing its access.",
+      );
+    const previous = {
+      role: effectiveRole(target),
+      denied: target.denied_permissions,
+    };
+    await target.update(
+      {
+        access_role: input.role,
+        denied_permissions: [...new Set(input.denied)],
+      },
+      { transaction },
+    );
+    await sequelize.query(
+      "INSERT INTO access_changes(account_id,editor_id,previous,updated) VALUES ($1,$2,$3::jsonb,$4::jsonb)",
+      {
+        bind: [
+          id,
+          req.user.id,
+          JSON.stringify(previous),
+          JSON.stringify(input),
+        ],
+        transaction,
+      },
+    );
+  });
+  res.json({ message: "Access updated." });
+});

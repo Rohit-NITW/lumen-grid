@@ -104,7 +104,7 @@ export class Storage {
     );
   }
   start(k, options, uid, gateway) {
-    if (this.session(k)?.status === "running")
+    if (["running", "review"].includes(this.session(k)?.status))
       throw clientError("Calibration already active", 409);
     const observed = options.mode === "observed";
     if (
@@ -132,6 +132,7 @@ export class Storage {
       id: randomUUID(),
       operator: uid,
       mode: options.mode || "guided",
+      reviewProfile: options.reviewProfile === true,
       observations: [],
       gatewaySession: gateway.session,
       started: this.now(),
@@ -139,6 +140,10 @@ export class Storage {
       expect: "OFF",
       status: "running",
       reference,
+      scale: options.scale || null,
+      groupVersion: options.groupVersion ?? null,
+      stabilizationMs: (options.stabilizationSeconds ?? 5) * 1000,
+      sampleMs: (options.sampleSeconds ?? 0) * 1000,
       off: [],
       on: [],
       armed: null,
@@ -178,7 +183,8 @@ export class Storage {
         confirmedAt: this.now(),
         operator: s.operator,
       });
-    s.armed = this.now() + 5000;
+    s.armed = this.now() + (s.stabilizationMs ?? 5000);
+    s.windows = [];
     s.message = null;
     this.save(k, s);
   }
@@ -196,8 +202,46 @@ export class Storage {
     )
       return;
     if (signal.clipped || signal.unstable) {
+      s.windows = [];
       s.message =
         "Window rejected for clipping or unstable RMS; waiting for a clean window";
+      this.save(k, s);
+      return;
+    }
+    if (s.sampleMs > 0) {
+      s.windows ||= [];
+      const previous = s.windows.at(-1);
+      if (previous && b.timestamp <= previous.time) return;
+      if (previous && b.timestamp - previous.time > 90000) s.windows = [];
+      s.windows.push({ time: b.timestamp, rms: signal.filteredRms });
+      if (
+        s.windows.length < 3 ||
+        b.timestamp - s.windows[0].time < s.sampleMs
+      ) {
+        s.message =
+          "Sampling " +
+          s.expect +
+          " load · " +
+          Math.max(
+            0,
+            Math.ceil((s.sampleMs - b.timestamp + s.windows[0].time) / 1000),
+          ) +
+          " seconds remaining";
+        this.save(k, s);
+        return;
+      }
+    }
+    const rms = s.windows?.length
+      ? s.windows.map((w) => w.rms).sort((a, b) => a - b)[
+          Math.floor(s.windows.length / 2)
+        ]
+      : signal.filteredRms;
+    if (
+      s.windows?.some((w) => Math.abs(w.rms - rms) > Math.max(2, rms * 0.25))
+    ) {
+      s.windows = [];
+      s.message =
+        "RMS varied across the collection interval. Hold the load steady for a new interval.";
       this.save(k, s);
       return;
     }
@@ -208,9 +252,10 @@ export class Storage {
         return;
       observation.batchId = b.batchId;
       observation.capturedAt = b.timestamp;
-      observation.filteredRms = signal.filteredRms;
+      observation.filteredRms = rms;
     }
-    (s.expect === "ON" ? s.on : s.off).push(signal.filteredRms);
+    (s.expect === "ON" ? s.on : s.off).push(rms);
+    s.windows = [];
     s.expect = s.expect === "ON" ? "OFF" : "ON";
     s.armed = null;
     if (s.on.length === 3) {
@@ -219,15 +264,28 @@ export class Storage {
         profile.source =
           s.mode === "observed" ? "operator-observed" : "reported-relay-output";
         profile.session = s.id;
+        profile.groupVersion = s.groupVersion ?? null;
+        if (s.scale) {
+          profile.conversion = s.scale.method;
+          profile.amperesPerCount = s.scale.factor;
+          profile.scaleDetails = s.scale;
+        } else
+          profile.conversion =
+            s.reference == null ? "relative" : "verified-reference";
         if (s.mode === "observed") profile.observations = s.observations;
-        this.run(
-          "INSERT INTO profiles VALUES(?,?,?)",
-          k,
-          s.id,
-          JSON.stringify(profile),
-        );
-        this.activate(k, s.id);
-        s.status = "complete";
+        if (s.reviewProfile) {
+          s.candidate = profile;
+          s.status = "review";
+        } else {
+          this.run(
+            "INSERT INTO profiles VALUES(?,?,?)",
+            k,
+            s.id,
+            JSON.stringify(profile),
+          );
+          this.activate(k, s.id);
+          s.status = "complete";
+        }
       } catch (e) {
         s.status = "failed";
         s.message = e.message;
@@ -381,7 +439,13 @@ export class Storage {
           signal.rms,
           "UNKNOWN",
           null,
-          JSON.stringify({ ...signal, output: b.output, samples: b.samples }),
+          JSON.stringify({
+            ...signal,
+            output: b.output,
+            sampleRateHz: b.sampleRateHz,
+            sampleCount: b.sampleCount,
+            samples: b.samples,
+          }),
         );
       }
       const version = known
