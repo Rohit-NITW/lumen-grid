@@ -1,5 +1,11 @@
 # Candela Technologies
 
+Start the December 2026 local review with the [operator and project reading guide](docs/PLATFORM_FIELD_GUIDE.md), [illustrated operator manual](frontend/public/fleet-operator-manual.pdf), [installation and recovery instructions](docs/PLATFORM_FIELD_INSTALL.md), and [current test results](docs/PLATFORM_FIELD_TESTS.md).
+
+For the multi-controller operator interface, start with the [fleet release guide](docs/FLEET_RELEASE.md), [illustrated operator manual](frontend/public/fleet-operator-manual.pdf), and [migration guide](docs/CONTROLLER_MIGRATION.md).
+
+[Calibration workflow and verification](docs/CALIBRATION_WORKFLOW.md) covers choosing a controller and relay, checking affected lights, calibrating with A or mA, and retrieving a saved report.
+
 Start with the [Stage 2 platform guide](PLATFORM_GUIDE.md) for the integrated Candela website, local simulation, commissioning and staging checklist. The [acceptance report](PLATFORM_VERIFICATION.md) records the scope of validation.
 
 A lighting dashboard for a campus or facilities team. An approved admin monitors bulbs and consumption. A moderator reviews admin registrations, creates inventory, and edits the electricity unit cost.

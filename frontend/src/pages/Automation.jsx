@@ -1,3 +1,4 @@
+import SimpleAutomation from "./SimpleAutomation";
 import { useState, useEffect, useRef } from "react";
 import toast from "react-hot-toast";
 import {
@@ -406,6 +407,10 @@ function Solar({ location, siteQuery, write, run }) {
   );
 }
 export default function Automation() {
+  const {advanced}=useApp();
+  return advanced ? <AdvancedAutomation/> : <SimpleAutomation/>;
+}
+function AdvancedAutomation() {
   const { user, selectedLocation, refresh } = useApp(),
     list = useQuery("/automation", {}, { poll: true }),
     sites = useQuery("/locations");

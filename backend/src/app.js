@@ -1,4 +1,6 @@
+import { fieldRouter } from "./routes/field.js";
 import express from "express";
+import legacyChannel from "../../stage2/Backend/legacy-channel.json" with {type:"json"};
 import helmet from "helmet";
 import cors from "cors";
 import cookieParser from "cookie-parser";
@@ -9,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { localStage2Review } from "./services/stage2-store.js";
 import { config, requireSecrets } from "./config/env.js";
 import { sequelize } from "./models/index.js";
-import { originGuard } from "./middleware/auth.js";
+import { authenticate, originGuard } from "./middleware/auth.js";
 import { errorHandler } from "./middleware/errors.js";
 import { workspaceRouter } from "./routes/workspace.js";
 import { equipmentRouter } from "./routes/equipment.js";
@@ -24,7 +26,7 @@ requireSecrets();
 export const localReview = localStage2Review(process.env);
 export const stage2 =
   process.env.STAGE2_ENABLED === "true"
-    ? (await import("./routes/stage2.js")).openStage2(process.env)
+    ? await (await import("./routes/stage2.js")).openStage2(process.env)
     : null;
 const consoleOrigin = stage2 ? undefined : process.env.STAGE2_CONSOLE_ORIGIN;
 if (consoleOrigin) {
@@ -60,19 +62,21 @@ app.use(
   }),
 );
 app.use(cors({ origin: config.origins, credentials: true }));
+app.use("/api/field/tickets/:ticket/photos", express.json({ limit: "3mb" }));
 app.use("/api/equipment", express.json({ limit: "512kb" }));
 app.use(express.json({ limit: "32kb" }), cookieParser(), originGuard);
 app.get("/api/health", async (req, res) => {
   await sequelize.authenticate();
   res.json({ status: "ok", database: "postgresql" });
 });
-app.get("/api/config", (req, res) =>
+app.get("/api/config", (req,res,next)=>req.cookies?.candela_session || req.headers.authorization ? authenticate(req,res,next) : next(), (req, res) =>
   res.json({
     demo: config.demo,
     timezone: "Asia/Kolkata",
     currency: "INR",
     stage2_enabled: !!stage2,
-    stage2_channels: stage2?.channels || [],
+    stage2_channels: req.user ? stage2?.channels || [] : [],
+    stage2_legacy_channel: req.user && stage2?.channels?.some(c=>c.device===legacyChannel.device && c.relay===legacyChannel.relay && c.ct===legacyChannel.ct) ? legacyChannel : null,
     stage2_local_review: localReview,
     stage2_console: config.demo ? null : consoleOrigin || null,
     refresh_seconds: 30,
@@ -94,6 +98,7 @@ if (config.demo)
       res.status(result.duplicate ? 200 : 201).json(result);
     },
   );
+app.use("/api/field", fieldRouter);
 app.use("/api/workspace", workspaceRouter);
 app.use("/api/equipment", equipmentRouter);
 app.use("/api/automation", automationRouter);

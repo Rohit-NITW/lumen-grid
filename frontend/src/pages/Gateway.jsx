@@ -1,6 +1,7 @@
+import CircuitLoad from "../components/CircuitLoad";
 import CircuitGuide from "../components/CircuitGuide";
-import { useParams } from "react-router-dom";
-import { useState } from "react";
+import { Link, useParams, Navigate, useLocation } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -31,7 +32,8 @@ import {
 } from "../components/UI";
 import "./gateway.css";
 import ElectricalHistory from "../components/ElectricalHistory";
-import RelaySlider from "../components/RelaySlider";
+import RelayControl from "../components/RelayControl";
+import CalibrationWizardButton from "../components/CalibrationWizard";
 
 const clockFormat = new Intl.DateTimeFormat("en-IN", {
   timeZone: "Asia/Kolkata",
@@ -128,12 +130,12 @@ function CaptureSettings({ capture, canOperate, busy, perform }) {
           >
             <div className="gateway-steps">
               <label className="gateway-field">
-                Normal interval (seconds)
+                Normal interval (seconds, 61–300 enables local summaries on compatible firmware)
                 <input
                   required
                   type="number"
                   min="5"
-                  max="60"
+                  max="300"
                   value={normal}
                   onChange={(e) => setNormal(e.target.value)}
                 />
@@ -269,7 +271,8 @@ function snapshotConnection(ready, data) {
       ? "Controller and relay connected"
       : "Waiting for a compatible controller";
 }
-function Calibration({ data, canOperate, review, busy, perform }) {
+function Calibration({ data, canOperate, review, busy, perform, endpoint }) {
+  const section = useRef(null);
   const [reference, setReference] = useState("");
   const [selected, setSelected] = useState("");
   const [inputError, setInputError] = useState("");
@@ -277,6 +280,15 @@ function Calibration({ data, canOperate, review, busy, perform }) {
   const activeVersion = data.activeVersion || profile?.session;
   const running = session?.status === "running";
   const { advanced } = useApp();
+  useEffect(() => {
+    if (!running || !session.supervisionUntil || !data.ownsCalibration) return;
+    const timer = setInterval(() => {
+      if (!document.hidden && section.current?.closest("details")?.open)
+        api.post(endpoint + "/supervise", {sessionId: session.id}, {timeout: 8000})
+          .catch(e => setInputError(errorMessage(e)));
+    }, 12000);
+    return () => clearInterval(timer);
+  }, [running, !!session?.supervisionUntil, data.ownsCalibration, session?.id, endpoint]);
   const [method, setMethod] = useState("guided"),
     [sampleSeconds, setSamples] = useState(60),
     [settle, setSettle] = useState(5);
@@ -379,7 +391,7 @@ function Calibration({ data, canOperate, review, busy, perform }) {
       perform("collect", { confirmObserved: true, observedState: state });
   }
   return (
-    <section className="panel gateway-section">
+    <section className="panel gateway-section" ref={section}>
       <div className="panel-heading">
         <div>
           <h2>CT calibration</h2>
@@ -732,7 +744,7 @@ function Calibration({ data, canOperate, review, busy, perform }) {
                         "Restore calibration profile " + version + "?",
                       )
                     )
-                      perform("restore", { version });
+                      perform("restore", { version, expectedActiveVersion: data.activeVersion ?? null, groupVersion: data.group?.version });
                   }}
                 >
                   Restore selected profile
@@ -844,16 +856,24 @@ function History({ endpoint }) {
 }
 
 export default function Gateway() {
-  const { device = "LG001", relay = "RLY1", ct = "CT1" } = useParams();
-  const legacy = device === "LG001" && relay === "RLY1" && ct === "CT1";
-  const endpoint = legacy
-    ? "/stage2/LG001"
-    : "/stage2/channels/" +
-      [device, relay, ct].map(encodeURIComponent).join("/");
+  const { device, relay, ct } = useParams();
+  const { config } = useApp();
+  const { search, hash } = useLocation();
+  if (!relay || !ct) {
+    const channels = config?.stage2_channels?.filter(c => c.device === device) || [];
+    const alias = config?.stage2_legacy_channel;
+    const target = alias?.device === device ? channels.find(c => c.relay === alias.relay && c.ct === alias.ct) : null;
+    if (target || channels.length === 1) {
+      const {relay, ct} = target || channels[0];
+      return <Navigate replace to={"/gateways/" + [device,relay,ct].map(encodeURIComponent).join("/") + search + hash} />;
+    }
+    return <Navigate replace to={"/controllers?controller=" + encodeURIComponent(device)} />;
+  }
+  const endpoint = "/stage2/channels/" + [device, relay, ct].map(encodeURIComponent).join("/");
   return <ChannelGateway key={endpoint} {...{ device, relay, ct, endpoint }} />;
 }
 function ChannelGateway({ device, relay, ct, endpoint }) {
-  const { config, advanced, refresh } = useApp();
+  const { config, advanced, refresh, t } = useApp();
   const overview = useQuery(
     config?.stage2_enabled ? endpoint : null,
     {},
@@ -895,13 +915,10 @@ function ChannelGateway({ device, relay, ct, endpoint }) {
         <Button onClick={refresh}>Retry</Button>
       </div>
     );
-  const { gateway, session, rows, energy, capabilities } = data;
+  const { gateway, rows, energy, capabilities } = data;
   const current = rows[0],
     location = division.data?.location;
-  const canOperate = capabilities?.canSwitch === true;
   const unavailable = busy || overview.loading || !!overview.error;
-  const ready =
-    gateway.online && gateway.mode === "TEST" && gateway.output === "DISABLED";
   const review = config.stage2_local_review === true;
   const crumbs = [{ name: "Locations", href: "/locations" }];
   if (location)
@@ -924,7 +941,7 @@ function ChannelGateway({ device, relay, ct, endpoint }) {
     <div className="gateway-page">
       <Breadcrumbs items={crumbs} />
       <PageHeading
-        title="Gateway & CT"
+        title={advanced ? "Gateway & CT" : "Controller and current sensor"}
         subtitle={
           (bulb?.bulb_name || device) + " · " + [device, relay, ct].join(" / ")
         }
@@ -934,11 +951,15 @@ function ChannelGateway({ device, relay, ct, endpoint }) {
           Refresh
         </Button>
       </PageHeading>
+      <RelayControl endpoint={endpoint} name={data.group?.name || bulb?.bulb_name}>
+        {data.group?.id ? <Link className="button secondary" to={"/calibration?group=" + data.group.id}>{t("Calibrate Light")}</Link>
+          : <CalibrationWizardButton endpoint={endpoint} bulb={bulb} location={division.data?.division_name} />}
+      </RelayControl>
       {review && (
         <div className="notice">
           <Radio size={17} />
           <span>
-            <strong>Local simulation.</strong> An acknowledged TEST request changes the virtual lamp. Its next CT waveform reflects that state. The relay output stays disabled.
+            <strong>Local simulation.</strong> The switch operates a virtual lamp. Current and energy readings are simulated.
           </span>
         </div>
       )}
@@ -953,6 +974,7 @@ function ChannelGateway({ device, relay, ct, endpoint }) {
           {overview.error} Showing the last available gateway data.
         </p>
       )}
+    <CircuitLoad load={data.load} />
       <div className="gateway-stats">
         <Stat
           label="Gateway"
@@ -987,12 +1009,12 @@ function ChannelGateway({ device, relay, ct, endpoint }) {
                 : "Awaiting a valid calibrated capture"
           }
         />
-        <Stat
+        {advanced && <Stat
           label="Waveform RMS"
           icon={Activity}
           value={quantity(current?.rms, 2, "counts")}
           detail="DC offset removed"
-        />
+        />}
       </div>
       {advanced && (
         <div className="gateway-grid">
@@ -1003,6 +1025,19 @@ function ChannelGateway({ device, relay, ct, endpoint }) {
           <SignalChart trend rows={rows} />
         </div>
       )}
+      {advanced && <details className="panel fleet-pick">
+        <summary>Controller hardware and communication</summary>
+        <dl className="gateway-details">
+          <div><dt>Controller / relay / current sensor</dt><dd>{device} / {relay} / {ct}</dd></div>
+          <div><dt>Hardware configuration version</dt><dd>{data.group?.configuration_version ?? "Unreported"}</dd></div>
+          <div><dt>Hardware capability source</dt><dd>{data.group?.capability_source || "Unreported"}</dd></div>
+          <div><dt>Firmware-reported operating mode</dt><dd>{gateway?.mode || "Unreported"}</dd></div>
+          <div><dt>Reported relay output</dt><dd>{gateway?.output || "Unreported"}</dd></div>
+          <div><dt>Firebase communication</dt><dd>{gateway?.transportAvailable ? "Connected" : "Unavailable"}</dd></div>
+          <div><dt>Firmware build and GPIO configuration</dt><dd>Verify with the controller’s board commissioning record. The heartbeat does not publish pin assignments or a build ID.</dd></div>
+        </dl>
+        <p>Check the settings on the controller’s verified firmware image before commissioning a physical relay. The local simulation keeps physical output disabled.</p>
+      </details>}
       {advanced && (
         <CaptureSettings
           capture={data.capture}
@@ -1016,14 +1051,15 @@ function ChannelGateway({ device, relay, ct, endpoint }) {
           {actionError}
         </div>
       )}
-      <div className="gateway-grid gateway-control-grid">
-        <Calibration
+      <div className={"gateway-grid gateway-control-grid" + (advanced ? "" : " gateway-simple-grid")}>
+        {advanced && <details className="panel"><summary>Advanced calibration settings</summary><Calibration
           data={data}
+          endpoint={endpoint}
           canOperate={capabilities?.canCalibrate}
           review={review}
           busy={unavailable}
           perform={perform}
-        />
+        /></details>}
         <div className="gateway-stack">
           <section className="panel gateway-section">
             <div className="panel-heading">
@@ -1036,7 +1072,7 @@ function ChannelGateway({ device, relay, ct, endpoint }) {
               <Radio size={18} />
             </div>
             <div className="gateway-section-body">
-              <dl className="gateway-details">
+              <details><summary>Advanced Details</summary><dl className="gateway-details">
                 <div>
                   <dt>Commanded state</dt>
                   <dd>{gateway.commanded ?? "—"}</dd>
@@ -1073,20 +1109,11 @@ function ChannelGateway({ device, relay, ct, endpoint }) {
                     <dd>{recordedAt(gateway.ackAt)}</dd>
                   </div>
                 )}
-              </dl>
+              </dl></details>
               {data.maintenance?.locked && (
                 <p role="status">
                   Maintenance lock active · {data.maintenance.reason}
                 </p>
-              )}
-              {canOperate ? (
-                <RelaySlider
-                  data={data}
-                  disabled={unavailable || session?.status === "running"}
-                  perform={perform}
-                />
-              ) : (
-                <p className="gateway-help">Read-only relay access.</p>
               )}
               {data.bulbs?.length > 0 && (
                 <details>
@@ -1111,21 +1138,11 @@ function ChannelGateway({ device, relay, ct, endpoint }) {
                     <dd>{quantity(data.load.expectedAmps, 3, "A")}</dd>
                   </div>
                   <div>
-                    <dt>Estimated working / failed lights</dt>
-                    <dd>
-                      {data.load.estimatedOperating ?? "—"} /{" "}
-                      {data.load.estimatedFailed ?? "—"}
-                    </dd>
+                    <dt>Monitored load</dt>
+                    <dd>{data.bulbs?.length === 1 ? "One light" : "Combined current for this circuit"}</dd>
                   </div>
                   {advanced && (
                     <>
-                      <div>
-                        <dt>Calibrated average / present average per light</dt>
-                        <dd>
-                          {quantity(data.load.calibratedAverage, 3, "A")} /{" "}
-                          {quantity(data.load.presentAverage, 3, "A")}
-                        </dd>
-                      </div>
                       <div>
                         <dt>Current deviation</dt>
                         <dd>{quantity(data.load.deviation, 3, "A")}</dd>
@@ -1160,7 +1177,7 @@ function ChannelGateway({ device, relay, ct, endpoint }) {
                   <dt>Estimated cost</dt>
                   <dd>
                     {Number.isFinite(energy.cost)
-                      ? currency(energy.cost, 4)
+                      ? currency(energy.cost, 2)
                       : "—"}
                   </dd>
                 </div>
@@ -1201,7 +1218,7 @@ function ChannelGateway({ device, relay, ct, endpoint }) {
           endpoint={endpoint}
         />
       </section>
-      <History endpoint={endpoint} />
+      <details><summary>Advanced reading history</summary><History endpoint={endpoint} /></details>
     </div>
   );
 }

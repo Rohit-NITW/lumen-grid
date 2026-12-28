@@ -57,6 +57,15 @@ try {
     LG001: { "operator-001": true },
     LG002: { "operator-002": true },
   });
+  const capabilitiesPath = "gatewayCapabilities/LG002";
+  const report = { hardwareModel: "Virtual board", relayKeys: ["RLY1", "RLY2"], ctKeys: ["CT1", "CT2"] };
+  await assertSucceeds(set(ref(own, capabilitiesPath), report));
+  await assertFails(set(ref(other, capabilitiesPath), report));
+  await assertFails(set(ref(operator, capabilitiesPath), report));
+  await assertFails(set(ref(own, capabilitiesPath), { ...report, ctKeys: {wrongKey: "CT1"} }));
+  await assertFails(set(ref(own, capabilitiesPath), { ...report, relayKeys: "RLY1" }));
+  await assertFails(set(ref(own, capabilitiesPath), { ...report, relayKeys: ["invalid/path"] }));
+  await assertFails(set(ref(own, capabilitiesPath), { ...report, commissioned: true }));
   const chan = "LG002/RLY2/CT2",
     base = "relayStage1/LG002/RLY2";
   const session = "00000001-a1b2c3d4-00000001",
@@ -170,6 +179,7 @@ try {
   await assertSucceeds(set(ref(own, autoAck), receipt));
   await rootWrite("gatewayRegistry/LG002/enabled", false);
   await assertFails(get(ref(own, settings)));
+  await assertFails(set(ref(own, capabilitiesPath), report));
   await assertFails(set(ref(own, base + "/health"), health));
   console.log(
     "PASS: generated LG002/RLY2/CT2 rules compiled and enforced command, raw, settings, receipt, foreign UID and disabled registration boundaries.",

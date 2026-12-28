@@ -105,3 +105,13 @@ export function classify(signal, profile, previous) {
           profile.amperesPerCount,
   };
 }
+
+export function reportedSignal(frame) {
+  const s=frame.signal, nums=["offset","rms","filteredRms","cycleMad"];
+  if (!s || Object.keys(s).length!==6 || frame.samples!==undefined || frame.reviewSamples!==undefined ||
+      frame.adcBits!==12 || frame.sampleCount!==400 || frame.sampleRateHz!==2000 ||
+      nums.some(k=>!Number.isFinite(s[k]) || s[k]<0 || s[k]>4095) ||
+      typeof s.clipped!=="boolean" || typeof s.unstable!=="boolean")
+    throw Error("Invalid device-computed CT signal");
+  return Object.fromEntries([...nums,"clipped","unstable"].map(k=>[k,s[k]]));
+}

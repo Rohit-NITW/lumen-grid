@@ -1,0 +1,27 @@
+.calibration-flow { display: grid; gap: 14px; padding: 0.5rem 1.4rem 1.5rem; }
+.calibration-flow h3,.calibration-flow p,.calibration-flow dl { margin: 0; }
+.calibration-flow h3 { font-size: 1.35rem; }
+.calibration-flow p,.calibration-flow small { line-height: 1.5; }
+.calibration-flow .button { min-height: 46px; justify-content: center; }
+.calibration-context { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.calibration-context span { font-size: .85rem; }
+.calibration-facts div { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--line,#cfdcd5); }
+.calibration-facts dd { margin: 0; text-align: right; font-weight: 600; }
+.calibration-reference { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; }
+.calibration-flow input,.calibration-flow select { min-height: 46px; max-width: 100%; font: inherit; }
+.calibration-actions { display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap; }
+.calibration-actions .button { flex: 1 1 145px; }
+.calibration-progress { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.calibration-progress strong { font-variant-numeric: tabular-nums; }
+.calibration-flow progress { width: 100%; accent-color: #23754a; height: 16px; }
+.calibration-success { color: #238147; border-radius: 50%; background: #e0f3e7; padding: 8px; box-sizing: content-box; }
+.calibration-facts > div { min-width: 0; }
+.calibration-facts dd { overflow-wrap: anywhere; }
+.calibration-flow details { overflow-wrap: anywhere; }
+.calibration-flow details > :not(summary) { margin-top: 8px; }
+.calibration-flow summary { cursor: pointer; padding-block: 8px; }
+.calibration-affected ul { max-height: 13rem; overflow: auto; padding-inline-start: 1.5rem; line-height: 1.6; }
+
+.calibration-stages { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.calibration-stages [data-done="true"] > span:first-child { color: #238147; font-weight: 700; }
+.calibration-stages .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

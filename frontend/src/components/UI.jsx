@@ -362,7 +362,7 @@ export function RateEditor({ rate, onClose }) {
         }}
       >
         <p className="modal-description">
-          All displayed electricity costs will be recalculated using this rate.
+          Legacy bulb estimates use the current rate. Circuit reports retain the rate recorded for each interval.
           Previous rates remain in the audit history.
         </p>
         <label>
@@ -410,7 +410,7 @@ export function RateBar({ rate }) {
           <span>
             Electricity unit cost{" "}
             <strong>
-              {currency(rate?.unit_cost || 0)}
+              {currency(rate?.unit_cost)}
               <small> / kWh</small>
             </strong>
           </span>
@@ -423,7 +423,7 @@ export function RateBar({ rate }) {
         </div>
         <span className="rate-note">
           {config?.stage2_enabled
-            ? "Energy and cost include CT estimates at the current tariff"
+            ? "Circuit reports use the rate recorded for each interval"
             : "Costs use the current tariff"}
         </span>
       </div>

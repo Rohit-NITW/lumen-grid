@@ -71,6 +71,12 @@ export async function ingest(payload, apiKey) {
     );
   const raw = new Decimal(input.cumulative_kwh ?? input.interval_kwh);
   const result = await sequelize.transaction(async (transaction) => {
+    const [registration] = await sequelize.query(
+      "SELECT disabled_at,archived_at,registry_pending FROM equipment_controllers WHERE device_id=$1 FOR SHARE",
+      { bind: [controller.id], transaction, type: QueryTypes.SELECT },
+    );
+    if (registration?.disabled_at || registration?.archived_at || registration?.registry_pending)
+      throw new ApiError(403, "This controller is disabled.", "DEVICE_DISABLED");
     // Serializing per bulb makes duplicate detection and delta calculation atomic across workers.
     const bulb = await Bulb.findByPk(input.bulb_id, {
       transaction,

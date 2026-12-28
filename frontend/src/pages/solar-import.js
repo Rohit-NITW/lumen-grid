@@ -31,12 +31,13 @@ function normalize(rows) {
     throw Error("Use up to 366 different dates.");
   return data;
 }
-async function excel(file) {
+export async function readFirstSheet(file, { checkExtraColumns = false } = {}) {
   const bytes = new Uint8Array(await file.arrayBuffer()),
     view = new DataView(bytes.buffer);
   const u16 = (i) => view.getUint16(i, true),
     u32 = (i) => view.getUint32(i, true),
     decode = (s) => new TextDecoder().decode(s);
+  if (bytes.length < 22) throw Error("Choose an ordinary .xlsx workbook.");
   let end = bytes.length - 22;
   while (end >= Math.max(0, bytes.length - 65557) && u32(end) !== 0x06054b50)
     end--;
@@ -90,7 +91,34 @@ async function excel(file) {
       throw Error("Unreadable workbook XML.");
     return doc;
   }
-  const sheet = await xml("xl/worksheets/sheet1.xml"),
+  let sheetPath = "xl/worksheets/sheet1.xml";
+  const workbook = await xml("xl/workbook.xml");
+  const first = workbook?.getElementsByTagName("sheet")[0];
+  if (first) {
+    const relations = await xml("xl/_rels/workbook.xml.rels");
+    const id =
+      first.getAttributeNS(
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+        "id",
+      ) || first.getAttribute("r:id");
+    const relation = [
+      ...(relations?.getElementsByTagName("Relationship") || []),
+    ].find((r) => r.getAttribute("Id") === id);
+    if (relation) {
+      const target = relation.getAttribute("Target") || "";
+      if (
+        relation.getAttribute("TargetMode") === "External" ||
+        !/^\/?(?:xl\/)?worksheets\/[a-zA-Z0-9._-]+\.xml$/.test(target)
+      )
+        throw Error("Choose a workbook with an ordinary first worksheet.");
+      sheetPath = target.startsWith("/")
+        ? target.slice(1)
+        : target.startsWith("xl/")
+          ? target
+          : "xl/" + target;
+    }
+  }
+  const sheet = await xml(sheetPath),
     strings = await xml("xl/sharedStrings.xml");
   if (!sheet)
     throw Error("Put the template in the first standard workbook sheet.");
@@ -100,13 +128,16 @@ async function excel(file) {
   return [...sheet.getElementsByTagName("row")].map((row) => {
     const cells = [];
     for (const cell of row.getElementsByTagName("c")) {
-      const col = cell.getAttribute("r")?.match(/^([ABC])\d+$/)?.[1];
+      const col = cell.getAttribute("r")?.match(/^([A-Z]+)\d+$/)?.[1];
       if (!col) continue;
+      const withinTemplate = /^[ABC]$/.test(col);
+      if (!withinTemplate && !checkExtraColumns) continue;
       let text =
         cell.getElementsByTagName("v")[0]?.textContent ??
         cell.getElementsByTagName("is")[0]?.textContent;
       if (cell.getAttribute("t") === "s") text = shared[Number(text)];
-      cells[col.charCodeAt(0) - 65] = text;
+      if (withinTemplate) cells[col.charCodeAt(0) - 65] = text;
+      else if (String(text ?? "").trim()) cells[3] = text;
     }
     return cells;
   });
@@ -114,7 +145,7 @@ async function excel(file) {
 export async function readSolarFile(file) {
   if (!file || file.size > 3000000)
     throw Error("Choose a CSV or XLSX file under 3 MB.");
-  if (/\.xlsx$/i.test(file.name)) return normalize(await excel(file));
+  if (/\.xlsx$/i.test(file.name)) return normalize(await readFirstSheet(file));
   return normalize(
     (await file.text())
       .replace(/^\uFEFF/, "")

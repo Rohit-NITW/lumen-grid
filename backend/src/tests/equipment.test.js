@@ -145,6 +145,9 @@ const ctrl = (n, code) => ({
   kind: "High-mast",
   communication: "4G",
   ct_count: n,
+  supported_relay_count: n,
+  supported_ct_count: n,
+  capabilities_verified: true,
   capabilities: ["Current"],
   relays: Array.from({ length: n }, (_, i) => ({
     name: "Head " + i,
@@ -168,6 +171,12 @@ test("controller wizard persists drafts, atomically saves 4 and 10 mapped relays
   const four = ctrl(4, "MST401"),
     ten = ctrl(10, "MST402");
   await call("post", "/controllers", four, view).expect(403);
+  const unverified = structuredClone(four);
+  delete unverified.capabilities_verified;
+  await call("post", "/controllers", unverified).expect(400);
+  delete unverified.supported_relay_count;
+  delete unverified.supported_ct_count;
+  await call("post", "/controllers", unverified).expect(400);
   const invalid = structuredClone(four);
   invalid.relays[2].ct_key = "CT1";
   await call("post", "/controllers", invalid).expect(400);
@@ -577,6 +586,7 @@ test("the site map distinguishes unresolved faults and maintenance from unknown 
       "DELETE FROM automation_versions WHERE group_id=$1 AND actor='map-fixture'",
     );
     await sql("DELETE FROM equipment_maintenance WHERE group_id=$1");
+    await sql("DELETE FROM service_tickets WHERE incident_id IN (SELECT id FROM equipment_incidents WHERE group_id=$1)");
     await sql("DELETE FROM equipment_incidents WHERE group_id=$1");
   }
 });
@@ -665,4 +675,476 @@ test("organization CRUD, empty-only removal and location reassignment use scoped
       bind: [fixtureIds],
     });
   }
+});
+
+test("verified capacities have independent controller keys, permanent circuit and sensor IDs, explicit mapping, shared-sensor detection, and protected archive", async () => {
+  const unknown = (
+    await call("post", "/controllers", {
+      device_id: "CAP-EMPTY",
+      name: "Undeclared",
+      division_id: div.id,
+    }).expect(201)
+  ).body;
+  assert.equal(unknown.supported_relay_count, null);
+  await call("post", "/controllers/" + unknown.id + "/relays", {
+    name: "Extra",
+    division_id: div.id,
+    ct_key: null,
+  }).expect(409);
+  await call("delete", "/controllers/" + unknown.id).expect(204);
+  const definition = {
+    device_id: "CAP-MANY",
+    name: "Capability test",
+    division_id: div.id,
+    hardware_model: "Fixture",
+    supported_relay_count: 70,
+    supported_ct_count: 65,
+  };
+  await call("post", "/controllers", definition).expect(400);
+  const c = (
+    await call("post", "/controllers", {
+      ...definition,
+      capabilities_verified: true,
+    }).expect(201)
+  ).body;
+  const catalog = async () => (await call("get", "/").expect(200)).body;
+  let directory = await catalog();
+  assert.equal(
+    directory.controllers.some((k) => k.id === unknown.id),
+    false,
+  );
+  const relays = directory.groups.filter((g) => g.controller_id === c.id);
+  assert.equal(relays.length, 70);
+  assert.equal(new Set(relays.map((r) => r.circuit_id)).size, 70);
+  assert.ok(relays.every((r) => r.ct_key === null));
+  assert.equal(
+    directory.sensors.filter((s) => s.controller_id === c.id).length,
+    65,
+  );
+  assert.equal(
+    new Set(directory.sensors.map((s) => s.id)).size,
+    directory.sensors.length,
+  );
+  const [a, b] = relays;
+  await call("patch", "/groups/" + a.id, {
+    version: a.version,
+    ct_key: "CT66",
+  }).expect(400);
+  await call("patch", "/groups/" + a.id, {
+    version: a.version,
+    ct_key: "CT65",
+    name: "Main entrance",
+  }).expect(204);
+  await call("patch", "/groups/" + b.id, {
+    version: b.version,
+    ct_key: "CT65",
+  }).expect(204);
+  directory = await catalog();
+  const shared = directory.groups.filter((g) => [a.id, b.id].includes(g.id));
+  assert.ok(
+    shared.every(
+      (g) =>
+        g.sensor_shared && g.calibration_status === "Shared current sensor",
+    ),
+  );
+  assert.equal(shared[0].sensor_id, shared[1].sensor_id);
+  assert.equal(shared[0].relay_key, a.relay_key);
+  await call("delete", "/controllers/" + c.id).expect(409);
+  const bulbs = Array.from({ length: 10 }, (_, i) => bulb("MULTI-" + (i + 1)));
+  const added = (
+    await call("post", "/groups/" + a.id + "/bulbs", { bulbs }).expect(201)
+  ).body.rows;
+  assert.equal(added.length, 10);
+  const selection = added.slice(0, 5).map(item);
+  await call("post", "/bulbs/change", {
+    items: selection,
+    action: "archive",
+  }).expect(204);
+  const dup = (
+    await call("post", "/bulbs/check-ids", {
+      codes: ["MULTI-1", "MULTI-1", "MULTI-10", "FRESH"],
+    }).expect(200)
+  ).body.duplicates;
+  assert.deepEqual(dup.sort(), ["MULTI-1", "MULTI-10"]);
+  const trash = (
+    await call("get", "/bulbs?archived=true&group_id=" + a.id).expect(200)
+  ).body.rows;
+  assert.equal(trash.length, 5);
+  await call("post", "/bulbs/change", {
+    items: trash.map(item),
+    action: "restore",
+  }).expect(204);
+  const concurrent = await Promise.all(
+    [1, 2].map(() =>
+      call("post", "/groups/" + a.id + "/bulbs", {
+        bulbs: [bulb("NEW-SINGLE-ID")],
+      }),
+    ),
+  );
+  assert.deepEqual(concurrent.map((r) => r.status).sort(), [201, 409]);
+});
+
+test("shared-sensor snapshots and direct control endpoints reject independent calibration and switching before transport", async (t) => {
+  const shared = await resolveGroup("CAP-MANY", "RLY1");
+  assert.equal(shared.group.sensor_shared, true);
+  const { device_id: device, relay_key: relay, ct_key: ct } = shared.group;
+  const channel = { device, relay, ct };
+  const storage = new Storage(":memory:");
+  t.after(() => storage.close());
+  let commands = 0;
+  const app = express();
+  app.use(express.json(), cookieParser());
+  app.use(
+    "/stage",
+    createStage2({
+      hardware: channel,
+      base: "",
+      storage,
+      simulated: true,
+      operators: new Map([["equipmentmoderator@candela.test", "operator"]]),
+      io: {
+        authorized: async () => true,
+        status: async () => ({
+          gateway: {
+            online: true,
+            mode: "TEST",
+            output: "DISABLED",
+            session: "boot-1",
+          },
+        }),
+        issue: async () => {
+          commands++;
+          return "unexpected";
+        },
+      },
+      findChannel: async () => ({ ...shared, channel, bulb: shared.bulbs[0] }),
+    }).router,
+  );
+  app.use(errorHandler);
+  const auth = { Cookie: "candela_session=" + owner };
+  const req = request(app);
+  const snapshot = (await req.get("/stage/calibration").set(auth).expect(200))
+    .body;
+  assert.match(snapshot.reason, /multiple relay circuits/);
+  assert.equal(
+    (await req.get("/stage/control").set(auth).expect(200)).body.canSwitch,
+    false,
+  );
+  await req
+    .post("/stage/start")
+    .set(auth)
+    .send({ mode: "observed", confirmBench: true, reference: 0.2 })
+    .expect(409);
+  await req
+    .post("/stage/relay")
+    .set(auth)
+    .send({ state: "ON", expectedMode: "TEST" })
+    .expect(409);
+  assert.equal(commands, 0);
+  assert.equal(storage.activeTargets().length, 0);
+});
+
+test("discovery requires enrollment and preserves nonsequential firmware channel identities during operator assignment", async (t) => {
+  const { setDirectoryTransport, discoverController, probeController } =
+    await import("../services/controller-directory.js");
+  let allowed = false;
+  setDirectoryTransport({
+    describeDevice: async () => ({
+      registered: allowed,
+      capabilities: {
+        hardwareModel: "Reported board",
+        relayKeys: ["LIGHT-A", "LIGHT-Z"],
+        ctKeys: ["S2"],
+      },
+    }),
+    status: async () => ({
+      health: { lastSeen: Date.now(), heartbeatMs: 5000 },
+      gateway: { online: true },
+    }),
+  });
+  t.after(() => setDirectoryTransport(null));
+  await discoverController("FIRMWARE-MAP");
+  const get = async () => (await call("get", "/").expect(200)).body;
+  assert.ok(
+    !(await get()).controllers.some((c) => c.device_id === "FIRMWARE-MAP"),
+  );
+  allowed = true;
+  await discoverController("FIRMWARE-MAP");
+  assert.equal((await probeController("FIRMWARE-MAP")).online, true);
+  const c = (await get()).controllers.find(
+    (c) => c.device_id === "FIRMWARE-MAP",
+  );
+  assert.equal(c.division_id, null);
+  assert.equal(c.capability_source, "firmware");
+  const assigned = (
+    await call("post", "/controllers", {
+      device_id: c.device_id,
+      name: "East gate",
+      division_id: div.id,
+    }).expect(201)
+  ).body;
+  assert.equal(assigned.id, c.id);
+  const groups = (await get()).groups.filter(
+    (g) => g.device_id === c.device_id,
+  );
+  assert.deepEqual(
+    groups.map((g) => g.relay_key),
+    ["LIGHT-A", "LIGHT-Z"],
+  );
+  assert.ok(groups.every((g) => g.ct_key === null));
+  await call("patch", "/groups/" + groups[1].id, {
+    version: groups[1].version,
+    ct_key: "S2",
+  }).expect(204);
+  await call("patch", "/controllers/" + c.id, {
+    supported_relay_count: 3,
+    supported_ct_count: 1,
+    capabilities_verified: true,
+  }).expect(409);
+  await sequelize.query(
+    "DELETE FROM equipment_activity WHERE action='firmware-capabilities' AND details->>'device_id'='FIRMWARE-MAP'",
+  );
+});
+
+test("a second portal coordinator cannot open its own store until the database owner releases hardware", async () => {
+  const { acquireRuntimeOwner } = await import("../services/runtime-owner.js");
+  const first = await acquireRuntimeOwner();
+  try {
+    await assert.rejects(acquireRuntimeOwner(), /already coordinates hardware/);
+    first.assert();
+  } finally {
+    await first.close();
+  }
+  const replacement = await acquireRuntimeOwner();
+  replacement.assert();
+  await replacement.close();
+});
+
+test("durable running reservations reject peer mapping, bulk membership and relay changes from another replica", async () => {
+  const first = (await resolveGroup("MST401", "RLY1")).group,
+    peer = (await resolveGroup("MST401", "RLY2")).group;
+  await sequelize.query(
+    "UPDATE equipment_relays SET calibration_session='fixture-active',calibration_until=now()+interval '1 minute' WHERE id=$1",
+    { bind: [first.id] },
+  );
+  try {
+    await call("patch", "/groups/" + peer.id, {
+      version: peer.version,
+      ct_key: first.ct_key,
+    }).expect(409);
+    await call("post", "/groups/" + first.id + "/bulbs", {
+      bulbs: [bulb("LOCKED-ADD")],
+    }).expect(409);
+    assert.equal(
+      (await resolveGroup("MST401", "RLY2")).group.ct_key,
+      peer.ct_key,
+    );
+    assert.ok(
+      !(await resolveGroup("MST401", "RLY1")).bulbs.some(
+        (b) => b.bulb_code === "LOCKED-ADD",
+      ),
+    );
+  } finally {
+    await sequelize.query(
+      "UPDATE equipment_relays SET calibration_session=NULL,calibration_until=NULL WHERE id=$1",
+      { bind: [first.id] },
+    );
+  }
+});
+
+test("restore requires the revision and the currently viewed active profile, and rename preserves installation type and transport", async (t) => {
+  const target = await resolveGroup("MST401", "RLY1");
+  const group = target.group,
+    channel = { device: "MST401", relay: "RLY1", ct: group.ct_key };
+  const storage = new Storage(":memory:");
+  t.after(() => storage.close());
+  const key = [channel.device, channel.relay, channel.ct].join("/");
+  storage.run(
+    "INSERT INTO profiles VALUES(?,?,?)",
+    key,
+    "older",
+    JSON.stringify({ groupVersion: group.version }),
+  );
+  storage.run(
+    "INSERT INTO profiles VALUES(?,?,?)",
+    key,
+    "recent",
+    JSON.stringify({ groupVersion: group.version }),
+  );
+  storage.activate(key, "recent");
+  const app = express();
+  app.use(express.json(), cookieParser());
+  app.use(
+    "/stage",
+    createStage2({
+      hardware: channel,
+      base: "",
+      storage,
+      simulated: true,
+      operators: new Map([["equipmentmoderator@candela.test", "operator"]]),
+      io: { authorized: async () => true },
+      findChannel: async () => ({ ...target, channel, bulb: target.bulbs[0] }),
+    }).router,
+  );
+  app.use(errorHandler);
+  const send = (b) =>
+    request(app)
+      .post("/stage/restore")
+      .set("Cookie", "candela_session=" + owner)
+      .send(b);
+  await send({ version: "older" }).expect(409);
+  await send({
+    version: "older",
+    groupVersion: group.version,
+    expectedActiveVersion: "older",
+  }).expect(409);
+  await send({
+    version: "older",
+    groupVersion: group.version + 1,
+    expectedActiveVersion: "recent",
+  }).expect(409);
+  assert.equal(
+    storage.one("SELECT version FROM active WHERE channel=?", key).version,
+    "recent",
+  );
+  await send({
+    version: "older",
+    groupVersion: group.version,
+    expectedActiveVersion: "recent",
+  }).expect(204);
+  assert.equal(
+    storage.one("SELECT version FROM active WHERE channel=?", key).version,
+    "older",
+  );
+  const edited = (
+    await call("patch", "/controllers/" + group.controller_id, {
+      name: "Rename only",
+    }).expect(200)
+  ).body;
+  assert.equal(edited.kind, "High-mast");
+  assert.equal(edited.communication, "4G");
+});
+
+test("loss of the dedicated database connection pauses ownership and the coordinator reclaims a free lock", async () => {
+  const { acquireRuntimeOwner } = await import("../services/runtime-owner.js");
+  const owner = await acquireRuntimeOwner();
+  try {
+    const [[row]] = await sequelize.query(
+      "SELECT pg_terminate_backend(pid) AS terminated FROM pg_stat_activity WHERE datname=current_database() AND application_name='lumengrid-stage2-coordinator'",
+    );
+    assert.equal(row.terminated, true);
+    let stopped = false;
+    for (let i = 0; i < 50 && !stopped; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      try {
+        owner.assert();
+      } catch {
+        stopped = true;
+      }
+    }
+    assert.equal(stopped, true);
+    assert.equal(await owner.recover(), true);
+    owner.assert();
+    assert.equal(await owner.recover(), false);
+  } finally {
+    await owner.close();
+  }
+});
+
+test("calibration history, details and filtered exports enforce monitoring access and registered circuit identity", async () => {
+  const { setStage2Storage } = await import("../services/stage2-store.js");
+  const store = new Storage(":memory:");
+  setStage2Storage(store);
+  try {
+    await call("post","/controllers",ctrl(1,"HIST861")).expect(201);
+    const {group} = await resolveGroup("HIST861","RLY1");
+    const key = "HIST861/RLY1/CT1", reference = 0.312;
+    store.save(key,{id:"local-failure",status:"failed",operator:"sim-test",reference,
+      simulated:true,message:"No fresh OFF observation.",context:{relayId:group.id}});
+    store.save(key,{id:"local-stop",status:"cancelled",operator:"sim-test",reference:0.23,simulated:true});
+    store.save("Unregistered/RLY1/CT1",{id:"hidden",status:"failed",operator:"unknown"});
+    await client.get("/equipment/calibration-history").expect(401);
+    const result = await call("get","/calibration-history?device=HIST861&status=failed",null,view).expect(200);
+    assert.deepEqual(result.body.rows.map(row=>row.id),["local-failure"]);
+    const report = await call("get","/calibration-history/record?device=HIST861&relay=RLY1&sensor=CT1&id=local-failure",null,view).expect(200);
+    assert.equal(report.body.attempt.message,"No fresh OFF observation.");
+    assert.equal(report.body.record.groupId,group.id);
+    await call("get","/calibration-history/record?device=Unregistered&relay=RLY1&sensor=CT1&id=hidden",null,view).expect(404);
+    await call("get","/calibration-history/record?device=HIST861&relay=RLY1&sensor=CT2&id=local-failure",null,view).expect(404);
+    const csv = await call("get","/calibration-history/export?device=HIST861&status=failed").expect(200);
+    assert.match(csv.headers["content-disposition"],/calibration-history\.csv/);
+    assert.match(csv.text,/local-failure/);
+    assert.doesNotMatch(csv.text,/local-stop|hidden/);
+  } finally {
+    setStage2Storage(null);
+    store.close();
+  }
+});
+
+test("visible ID, circuit configuration and controller access survive lifecycle changes", async (t) => {
+  const { setDirectoryTransport } = await import("../services/controller-directory.js");
+  const oldId = "LIFE-BOARD-A", nextId = "LIFE-BOARD-B";
+  const enabled = new Map([[oldId,true],[nextId,true]]);
+  setDirectoryTransport({
+    verifiedDeviceIdentity: async key => enabled.has(key) ? {uid:"test-device-"+key,enabled:enabled.get(key)} : null,
+    setDeviceEnabled: async (key,uid,value) => {
+      assert.equal(uid,"test-device-"+key);
+      enabled.set(key,value);
+      return true;
+    },
+  });
+  t.after(()=>setDirectoryTransport(null));
+  const directory=async()=>(await call("get","/").expect(200)).body;
+  const read=async key=>(await directory()).controllers.find(c=>c.device_id===key);
+  const action=async (key,name,rest={},status=204)=>{
+    const c=await read(key);
+    return call("post","/controllers/"+c.id+"/lifecycle", {action:name,confirm:true,revision:c.record_revision,...rest}).expect(status);
+  };
+  const first=(await call("post","/controllers",{...ctrl(1,oldId),display_id:"ENTRANCE-01"}).expect(201)).body;
+  await call("post","/controllers",{...ctrl(1,nextId),display_id:"entrance-01"}).expect(409);
+  await call("post","/controllers",ctrl(1,nextId)).expect(201);
+  await call("patch","/controllers/"+first.id,{display_id:nextId}).expect(409);
+  await call("patch","/controllers/"+first.id,{display_id:"CAMPUS-01",record_revision:first.record_revision}).expect(200);
+  await call("patch","/controllers/"+first.id,{display_id:"STALE",record_revision:first.record_revision}).expect(409);
+  assert.equal((await read(oldId)).display_id,"CAMPUS-01");
+  const a=(await resolveGroup(oldId,"RLY1")).group;
+  await call("patch","/groups/"+a.id,{version:a.version,supply_voltage:230,power_factor:1.5}).expect(400);
+  await call("patch","/groups/"+a.id,{version:a.version,contactor_id:"CON-A",bulb_type:"LED",nominal_bulb_watts:30,supply_voltage:230,power_factor:0.9}).expect(204);
+  await call("post","/groups/"+a.id+"/bulbs",{bulbs:[bulb("LIFE-LAMP-1"),bulb("LIFE-LAMP-2")]}).expect(201);
+  const configured=(await resolveGroup(oldId,"RLY1")).group;
+  assert.equal(configured.electrical_configured_at instanceof Date,true);
+  assert.equal(Number(configured.common_unit_watts),30);
+  assert.equal(Number(configured.installed_watts),60);
+  const health=(await call("get","/controllers/"+first.id+"/health",null,view).expect(200)).body;
+  assert.equal(health.online,null);
+  assert.equal(health.channels[0].last_upload_at,null);
+  await action(oldId,"bind",{device_account:"wrong-device"},409);
+  const record=await read(oldId);
+  await call("post","/controllers/"+record.id+"/lifecycle",{confirm:true,action:"bind",revision:record.record_revision},view).expect(403);
+  await action(oldId,"bind");
+  await action(nextId,"bind");
+  const before=await read(oldId);
+  assert.ok(before.is_bound);
+  assert.equal("binding_uid" in before,false);
+  await action(oldId,"disable");
+  assert.equal(enabled.get(oldId),false);
+  await action(oldId,"enable");
+  assert.equal(enabled.get(oldId),true);
+  const next=await read(nextId);
+  await action(oldId,"replace",{replacement_id:next.id,replacement_revision:next.record_revision});
+  assert.equal((await resolveGroup(oldId,"RLY1")).bulbs.length,0);
+  const successor=await resolveGroup(nextId,"RLY1");
+  assert.equal(successor.bulbs.length,2);
+  assert.equal(successor.group.previous_group_id,a.id);
+  assert.equal(successor.group.contactor_id,"CON-A");
+  assert.equal(successor.group.review_required,true);
+  assert.equal(enabled.get(oldId),false);
+  assert.equal(enabled.get(nextId),false);
+  await action(oldId,"enable",{},409);
+  const empty=(await call("post","/controllers",{device_id:"LIFE-EMPTY",name:"Spare unit",division_id:div.id}).expect(201)).body;
+  await call("delete","/controllers/"+empty.id).expect(204);
+  const archived=(await call("get","/controllers/archived").expect(200)).body.rows.find(c=>c.id===empty.id);
+  assert.ok(archived.archived_at);
+  await call("post","/controllers/"+empty.id+"/lifecycle",{confirm:true,action:"restore",revision:archived.record_revision}).expect(204);
+  assert.ok((await read("LIFE-EMPTY")).disabled_at);
 });

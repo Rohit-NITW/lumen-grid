@@ -23,7 +23,7 @@ if (
   throw Error("Use scripts/review/start.sh");
 if (!existsSync(join(root, "frontend/dist/index.html")))
   throw Error("Build the portal first with npm run build.");
-const children = [];
+const children = new Set();
 let stopping = false;
 function launch(label, cmd, args) {
   const output = createWriteStream(join(data, label + ".log"), { flags: "a" });
@@ -35,7 +35,8 @@ function launch(label, cmd, args) {
   });
   for (const stream of [child.stdout, child.stderr])
     stream.pipe(output, { end: false });
-  children.push(child);
+  children.add(child);
+  child.once("exit", () => children.delete(child));
   child.once("close", () => output.end());
   child.on("error", (e) => {
     console.error(label, e.message);
@@ -53,11 +54,75 @@ function watch(label, child) {
     }
   });
 }
+// Losing one simulator or the Firebase CLI must not shut down the portal.
+// Each replacement gateway generates a new session and rejects old relay commands.
+function supervise(label, command, args) {
+  const child = launch(label, command, args);
+  if (label === "emulators") watchEmulatorHealth(child);
+  child.once("exit", () => {
+    if (stopping) return;
+    if (label === "emulators") {
+      // The CLI starts Java in its process group. A crashed CLI can leave the
+      // database listening on the port without a functioning emulator hub.
+      try { process.kill(-child.pid, "SIGTERM"); } catch (e) {
+        if (e.code !== "ESRCH") console.warn(e.message);
+      }
+    }
+    console.warn(label + " disconnected. Restarting the local service.");
+    setTimeout(() => { if (!stopping) supervise(label, command, args); }, 2500);
+  });
+  return child;
+}
+// The Java process can keep its socket open after its RTDB namespace has failed.
+function watchEmulatorHealth(child) {
+  let failures = 0;
+  let timer;
+  let forceStop;
+  let exited = false;
+  const probe = async () => {
+    if (stopping || exited) return;
+    try {
+      const response = await fetch(
+        "http://127.0.0.1:9101/gatewayRegistry.json?shallow=true&ns=demo-candela-platform",
+        { headers: { Authorization: "Bearer owner" }, signal: AbortSignal.timeout(3500) },
+      );
+      if (response.status === 429) {
+        // The RTDB has confirmed it is alive. Give its rate limiter time to recover.
+        failures = 0;
+        timer = setTimeout(probe, 20000);
+        return;
+      }
+      if (!response.ok) throw Error("HTTP " + response.status);
+      await response.json();
+      failures = 0;
+    } catch {
+      failures++;
+    }
+    if (stopping || exited) return;
+    if (failures < 3) {
+      timer = setTimeout(probe, 10000);
+      return;
+    }
+    console.warn("Local Firebase stopped answering database reads. Restarting the emulator.");
+    child.kill("SIGINT");
+    // Let the CLI export first. Only terminate its own detached process group.
+    forceStop = setTimeout(() => {
+      try { process.kill(-child.pid, "SIGTERM"); }
+      catch (err) { if (err.code !== "ESRCH") console.warn(err.message); }
+    }, 15000);
+  };
+  timer = setTimeout(probe, 20000);
+  child.once("exit", () => {
+    exited = true;
+    clearTimeout(timer);
+    clearTimeout(forceStop);
+  });
+}
 async function stop(code = 0) {
   if (stopping) return;
   stopping = true;
   // Give emulators time to save their own review snapshot.
-  for (const child of children.slice().reverse()) {
+  for (const child of [...children].reverse()) {
     if (child.exitCode !== null || child.signalCode !== null) continue;
     const done = once(child, "exit").catch(() => {});
     child.kill("SIGINT");
@@ -71,7 +136,8 @@ process.once("SIGINT", () => void stop());
 process.once("SIGTERM", () => void stop());
 async function ready(check, description, seconds = 90) {
   let lastError;
-  for (let i = 0; i < seconds * 2; i++) {
+  const deadline = Date.now() + seconds * 1000;
+  while (Date.now() < deadline) {
     try {
       if (await check()) return;
     } catch (e) {
@@ -119,19 +185,18 @@ async function main() {
     }
   }, "Dedicated PostgreSQL");
   execFileSync("python3", [join(root, "scripts/review/prepare-rules.py")]);
-  const emulators = launch("emulators", "bash", [
+  supervise("emulators", "bash", [
     "scripts/review/emulators.sh",
   ]);
-  watch("emulators", emulators);
   const expectedRules = JSON.parse(
     readFileSync(join(data, "rules.json"), "utf8"),
   );
   await ready(async () => {
     const [auth, db] = await Promise.all([
-      fetch("http://127.0.0.1:9200/"),
+      fetch("http://127.0.0.1:9200/", { signal: AbortSignal.timeout(2000) }),
       fetch(
         "http://127.0.0.1:9101/.settings/rules.json?ns=demo-candela-platform",
-        { headers: { Authorization: "Bearer owner" } },
+        { headers: { Authorization: "Bearer owner" }, signal: AbortSignal.timeout(2000) },
       ),
     ]);
     return (
@@ -145,16 +210,20 @@ async function main() {
   if (code !== 0) throw Error("Seed failed; see seed.log");
   // Seed one SQLite channel at a time. Each receiver keeps its own TEST session,
   // while receiver processes for one physical device share its emulator identity.
+  const multiplexed = new Set();
   for (const [i, channel] of fleet.entries()) {
     const label = i
       ? "virtual-" + channel.device + "-" + channel.relay
       : "virtual-gateway";
     const launched = Date.now();
-    const gateway = launch(label, process.execPath, [
-      "scripts/review/gateway.mjs",
-      channelName(channel),
-    ]);
-    watch(label, gateway);
+    if (channel.multiplex) {
+      if (!multiplexed.has(channel.device)) {
+        supervise("virtual-"+channel.device, process.execPath, ["scripts/review/controller.mjs", channel.device]);
+        multiplexed.add(channel.device);
+      }
+    } else {
+      supervise(label, process.execPath, ["scripts/review/gateway.mjs", channelName(channel)]);
+    }
     await ready(async () => {
       const r = await fetch(
         "http://127.0.0.1:9101/relayStage1/" +
@@ -162,7 +231,7 @@ async function main() {
           "/" +
           channel.relay +
           "/health.json?ns=demo-candela-platform",
-        { headers: { Authorization: "Bearer owner" } },
+        { headers: { Authorization: "Bearer owner" }, signal: AbortSignal.timeout(2000) },
       );
       const h = await r.json();
       return (
@@ -170,10 +239,9 @@ async function main() {
       );
     }, label);
   }
-  const portal = launch("portal", process.execPath, ["scripts/start.mjs"]);
-  watch("portal", portal);
+  supervise("portal", process.execPath, ["scripts/start.mjs"]);
   await ready(async () => {
-    const r = await fetch("http://127.0.0.1:4384/api/health");
+    const r = await fetch("http://127.0.0.1:4384/api/health", { signal: AbortSignal.timeout(2000) });
     return r.ok;
   }, "Portal");
   writeFileSync(

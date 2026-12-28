@@ -8,9 +8,9 @@ export function ctReport(
   store,
   range,
   simulated = false,
-  channel = "LG001/RLY1/CT1",
+  channel,
 ) {
-  if (!store) return null;
+  if (!store || !channel) return null;
   const first = store.one(
     "SELECT time FROM telemetry JOIN captures USING(channel,id) WHERE channel=? AND known=1 AND state IN ('ON','OFF') ORDER BY time,id LIMIT 1",
     channel,

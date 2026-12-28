@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import {
   Mail,
   LockKeyhole,
@@ -61,6 +61,9 @@ export default function Auth({
     config?.stage2_local_review === true &&
     ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
   const navigate = useNavigate();
+  const location = useLocation();
+  const from = location.state?.from;
+  const landing = typeof from === "string" && /^\/(?![\/\\])/.test(from) ? from : "/";
   const [showPassword, setShowPassword] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -72,7 +75,7 @@ export default function Auth({
     designation: "",
     contact_number: "",
   });
-  if (user) return <Navigate to="/" replace />;
+  if (user) return <Navigate to={landing} replace />;
   const update = (e) => setForm({ ...form, [e.target.name]: e.target.value });
   const submit = async (e) => {
     e.preventDefault();
@@ -91,7 +94,7 @@ export default function Auth({
           },
         );
         setUser(r.data.user);
-        navigate("/");
+        navigate(landing, {replace: true});
         toast.success(`Welcome, ${r.data.user.full_name.split(" ")[0]}`);
       }
     } catch (e) {
@@ -339,7 +342,7 @@ export default function Auth({
                   <p>
                     Try the {admin ? "moderator" : "monitoring"} experience with{" "}
                     {localReview
-                      ? "a simulated LG001 gateway."
+                      ? "simulated lighting controllers."
                       : "sample data."}
                   </p>
                   <Button
@@ -376,7 +379,7 @@ export default function Auth({
         </div>
         <div className="auth-form-footer">
           <span>© {new Date().getFullYear()} Candela Technologies</span>
-          <Link to={admin ? "/login" : "/moderator/login"}>
+          <Link to={admin ? "/login" : "/moderator/login"} state={location.state}>
             {admin ? "Admin sign in" : "Moderator portal"}
           </Link>
         </div>

@@ -1,16 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { useApp } from "../context";
 import { api, errorMessage } from "../api";
-import { gatewayLink } from "../channel";
+import { relayEndpoint } from "../channel";
+import { relayStatus } from "./RelayControl";
 
-function apiPath(group, config) {
-  const link = gatewayLink(group, config);
-  if (!link) return null;
-  return link === "/gateways/LG001"
-    ? "/stage2/LG001"
-    : link.replace("/gateways/", "/stage2/channels/");
-}
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export default function GroupSwitches({ groups, config }) {
+  const { t } = useApp();
   const [selected, setSelected] = useState([]),
     [preview, setPreview] = useState(null),
     [results, setResults] = useState([]),
@@ -36,28 +32,26 @@ export default function GroupSwitches({ groups, config }) {
     try {
       const checked = await Promise.all(
         targets.map(async (group) => {
-          const endpoint = apiPath(group, config);
+          const endpoint = relayEndpoint(group, config);
           if (!endpoint)
             return {
               group,
               issue: "Channel is outside the configured gateway list",
             };
           try {
-            const { data } = await api.get(endpoint);
+            const { data } = await api.get(endpoint + "/control");
             const ready =
-              data.capabilities.canSwitch &&
-              data.gateway.online &&
-              !data.gateway.pending &&
-              ((data.gateway.mode === "TEST" &&
-                data.gateway.output === "DISABLED") ||
-                data.capabilities.physical) &&
-              !(state === "ON" && data.maintenance.locked) &&
-              data.session?.status !== "running";
+              data.canSwitch &&
+              !data.calibrating &&
+              !["switching", "measuring"].includes(data.feedback.phase) &&
+              !(state === "ON" && data.locked);
             return {
               group,
               endpoint,
-              mode: data.gateway.mode,
-              version: data.group.version,
+              mode: data.mode,
+              version: data.groupVersion,
+              session: data.session,
+              previousCommand: data.feedback.commandId,
               bulbs: data.bulbs,
               issue: ready
                 ? null
@@ -94,6 +88,8 @@ export default function GroupSwitches({ groups, config }) {
               groupVersion: item.version,
               confirmAffected: true,
               expectedMode: item.mode,
+              previousCommand: item.previousCommand,
+              gatewaySession: item.session,
             });
             status = "Sent · receipt pending";
             const mark = (label) => {
@@ -107,20 +103,17 @@ export default function GroupSwitches({ groups, config }) {
             const deadline = Date.now() + 60000;
             while (Date.now() < deadline && !cancelled.current) {
               await delay(2000);
-              const { data: read } = await api.get(item.endpoint);
+              const { data: read } = await api.get(item.endpoint + "/control");
               if (
-                read.gateway.commandId === data.commandId &&
-                read.gateway.ackResult
+                read.feedback.commandId === data.commandId &&
+                !["switching", "measuring"].includes(read.feedback.phase)
               ) {
-                status =
-                  read.gateway.ackResult === "TEST_RECEIVED"
-                    ? "Test acknowledged · output disabled"
-                    : "Controller response · " + read.gateway.ackResult;
+                status = relayStatus(read.feedback, read.bulbs.length > 1);
                 break;
               }
             }
             if (status === "Sent · receipt pending")
-              status = "Sent · acknowledgement unconfirmed";
+              status = "Unable to confirm current. Check this group.";
           } catch (e) {
             status = errorMessage(e);
           }
@@ -137,16 +130,13 @@ export default function GroupSwitches({ groups, config }) {
   }
   return (
     <details className="panel bulk-switch">
-      <summary>Switch several groups</summary>
+      <summary>{t("Switch several groups")}</summary>
       <p>
-        Select streets or lighting groups. Each controller reports its own
-        result.
+        {t("Select streets or lighting groups. Each controller reports its own result.")}
       </p>
       {config?.stage2_local_review && (
         <p>
-          In this demo, acknowledged TEST requests change the selected groups’
-          virtual lamps. Their CT waveforms respond while relay outputs stay
-          disabled.
+          {t("In this demo, acknowledged TEST requests change the selected groups’ virtual lamps. Their CT waveforms respond while relay outputs stay disabled.")}
         </p>
       )}
       <div className="eq-actions">
@@ -157,7 +147,7 @@ export default function GroupSwitches({ groups, config }) {
             setPreview(null);
           }}
         >
-          Select all shown
+          {t("Select all shown")}
         </button>
         <button
           disabled={busy}
@@ -168,7 +158,7 @@ export default function GroupSwitches({ groups, config }) {
             setPreview(null);
           }}
         >
-          Select high-masts
+          {t("Select high-masts")}
         </button>
       </div>
       {groups.map((g) => (
@@ -189,7 +179,7 @@ export default function GroupSwitches({ groups, config }) {
       ))}
       <div className="eq-actions">
         <label>
-          Requested state{" "}
+          {t("Requested state")}{" "}
           <select
             disabled={busy}
             value={state}
@@ -203,7 +193,7 @@ export default function GroupSwitches({ groups, config }) {
           </select>
         </label>
         <label>
-          Delay between groups{" "}
+          {t("Delay between groups")}{" "}
           <select
             disabled={busy}
             value={seconds}
@@ -214,7 +204,7 @@ export default function GroupSwitches({ groups, config }) {
           >
             {[0, 2, 5, 10, 30].map((n) => (
               <option value={n} key={n}>
-                {n} seconds
+                {t("{seconds} seconds",{seconds:n})}
               </option>
             ))}
           </select>
@@ -224,17 +214,17 @@ export default function GroupSwitches({ groups, config }) {
           disabled={!targets.length || busy}
           onClick={prepare}
         >
-          Review groups
+          {t("Review groups")}
         </button>
       </div>
       {preview && (
         <div>
-          <strong>Review {preview.state} for these groups</strong>
+          <strong>{t("Review {state} for these groups",{state:preview.state})}</strong>
           <ul>
             {preview.checked.map((i) => (
               <li key={i.group.id}>
                 {i.group.name} ·{" "}
-                {i.issue ||
+                {t(i.issue) ||
                   i.mode +
                     " · " +
                     i.bulbs
@@ -248,7 +238,7 @@ export default function GroupSwitches({ groups, config }) {
             disabled={!preview.checked.some((i) => !i.issue) || busy}
             onClick={submit}
           >
-            Confirm group requests
+            {t("Confirm group requests")}
           </button>
         </div>
       )}
@@ -258,14 +248,14 @@ export default function GroupSwitches({ groups, config }) {
             cancelled.current = true;
           }}
         >
-          Stop remaining requests
+          {t("Stop remaining requests")}
         </button>
       )}
       {results.length > 0 && (
         <ul aria-live="polite">
           {results.map((r) => (
             <li key={r.id}>
-              {r.name} · {r.status}
+              {r.name} · {t(r.status)}
             </li>
           ))}
         </ul>

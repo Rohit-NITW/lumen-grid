@@ -22,7 +22,10 @@ export function gatewayView(health, command, ack, now) {
     ack.mode === command.mode &&
     ack.session === command.session &&
     ack.sequence === command.sequence &&
-    ack.requestedState === command.state
+    ack.requestedState === command.state &&
+    Number.isSafeInteger(ack.acknowledgedAt) &&
+    ack.acknowledgedAt <= now + 1500 &&
+    (!Number.isSafeInteger(command.issuedAt) || ack.acknowledgedAt >= command.issuedAt)
   );
   const output =
     matched && ack.result === "APPLIED" && ack.acknowledgedAt >= health.lastSeen
@@ -66,6 +69,13 @@ export class Coordinator {
         s = this.storage.session(k);
       if (s?.status === "running" && s.operator !== uid && action !== "stop")
         throw clientError("Calibration is owned by another operator", 409);
+      if (action === "supervise") {
+        if (s?.id !== body.sessionId || s.status !== "running" || !s.supervisionUntil ||
+            s.supervisionUntil <= this.storage.now())
+          throw clientError("This supervised session has ended.", 409);
+        s.supervisionUntil = this.storage.now() + 45000;
+        return this.storage.save(k, s);
+      }
       if (action === "restore") {
         if (
           s?.status === "running" ||
@@ -83,7 +93,12 @@ export class Coordinator {
           throw clientError("No active calibration session", 409);
         s.status = "cancelled";
         s.armed = null;
-        s.message = "Stopped. Check physical relay output.";
+        s.message = s.simulated
+          ? "Calibration stopped. The virtual light has returned to normal control."
+          : s.mode === "observed"
+            ? "Calibration stopped. You can switch the test load off."
+            : "Calibration stopped. No further commands will be sent. Check the last reported light state.";
+
         return this.storage.save(k, s);
       }
       if (!["start", "collect"].includes(action))
@@ -116,6 +131,10 @@ export class Coordinator {
     const k = path(c),
       s = this.storage.session(k);
     if (s?.status !== "running") return;
+    if (s.armed && this.storage.now() - s.armed > (s.sampleMs || 0) + 90000)
+      return this.storage.fail(k, s, "The sensor did not provide a steady reading in time. Check the sensor and start again.");
+    if (s.supervisionUntil && s.supervisionUntil <= this.storage.now())
+      return this.storage.fail(k, s, "Supervision ended. Check the reported light state before starting again.");
     if (
       this.authorizeCalibration &&
       !(await this.authorizeCalibration(c, s.operator))
@@ -136,7 +155,7 @@ export class Coordinator {
       return this.storage.fail(
         k,
         s,
-        "Gateway disconnected or restarted; verify output and restart calibration.",
+        s.simulated ? "Simulator disconnected or restarted. Reconnect it and start again." : "Gateway disconnected or restarted. Check the light and start again.",
       );
     if (
       c.maintenanceLocked ||
@@ -147,7 +166,11 @@ export class Coordinator {
         s,
         "Relay group changed or maintenance is active. Check the group before restarting.",
       );
-    if (s.mode === "observed") return;
+    if (s.mode === "observed") {
+      if (gateway.pending || (command?.commandId ?? null) !== s.lastCommand)
+        return this.storage.fail(k, s, "Another command changed the light. Start calibration again.");
+      return;
+    }
     if (s.mode !== "automatic") {
       if (
         s.armed &&
@@ -225,7 +248,7 @@ export class Coordinator {
           this.storage.fail(
             k,
             s,
-            "Communication interrupted; verify relay output.",
+            s.simulated ? "Simulator connection interrupted. Reconnect it and start again." : "Communication interrupted. Check the reported light state.",
           );
         throw e;
       }

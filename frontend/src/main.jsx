@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import {
   BrowserRouter,
+  useLocation,
   Routes,
   Route,
   Navigate,
@@ -12,26 +13,35 @@ import { Toaster } from "react-hot-toast";
 import { AppProvider, useApp } from "./context";
 import { Loader } from "./components/UI";
 import Layout from "./components/Layout";
+import ManageBulbs from "./pages/ManageBulbs";
+import CalibrateLights from "./pages/CalibrateLights";
 import Equipment from "./pages/Equipment";
 import BulbOverview from "./pages/BulbOverview";
-import Automation from "./pages/Automation";
 import Alerts from "./pages/Alerts";
-import SiteMap from "./pages/SiteMap";
 import Auth from "./pages/Auth";
 import Gateway from "./pages/Gateway";
 import Dashboard from "./pages/Dashboard";
 import { LocationPage, DivisionPage, BulbsPage } from "./pages/Explore";
 import Analytics from "./pages/Analytics";
-import Admin from "./pages/Admin";
 import Inventory from "./pages/Inventory";
 import Settings from "./pages/Settings";
 import "./styles.css";
 import "./platform.css";
+const HelpCentre = React.lazy(() => import("./pages/HelpCentre"));
+const Automation = React.lazy(() => import("./pages/Automation"));
+const SiteMap = React.lazy(() => import("./pages/SiteMap"));
+const Maintenance = React.lazy(() => import("./pages/Maintenance"));
+const CircuitReports = React.lazy(() => import("./pages/CircuitReports"));
+const Admin = React.lazy(() => import("./pages/Admin"));
 function Protected({ admin = false, permission = "users.manage" }) {
-  const { user, booting } = useApp();
+  const { user, booting, config } = useApp();
+  const location = useLocation();
   if (booting) return <Loader />;
-  if (!user)
-    return <Navigate to={admin ? "/moderator/login" : "/login"} replace />;
+  if (!user) {
+    const operatingDemo = config?.stage2_local_review && /^\/(bulbs|gateways|controllers|manage-bulbs|calibration)(?:\/|$)/.test(location.pathname);
+    return <Navigate to={admin || operatingDemo ? "/moderator/login" : "/login"}
+      state={{ from: location.pathname + location.search }} replace />;
+  }
   if (admin && !user.permissions?.includes(permission))
     return (
       <div className="error-panel">
@@ -45,7 +55,8 @@ function Protected({ admin = false, permission = "users.manage" }) {
   return <Outlet />;
 }
 function App() {
-  const { booting } = useApp();
+  const { booting, bootError, retryBoot } = useApp();
+  if (bootError) return <div className="error-panel" role="alert"><h1>Workspace unavailable</h1><p>{bootError}</p><button className="button primary" onClick={retryBoot}>Retry</button></div>;
   if (booting) return <Loader />;
   return (
     <>
@@ -70,12 +81,17 @@ function App() {
             />
             <Route path="bulbs/:id/overview" element={<BulbOverview />} />
             <Route path="equipment" element={<Equipment />} />
+            <Route path="manage-bulbs" element={<ManageBulbs />} />
+            <Route path="calibration" element={<CalibrateLights />} />
+            <Route path="help" element={<HelpCentre />} />
             <Route path="controllers" element={<Equipment controllersOnly />} />
             <Route path="automation" element={<Automation />} />
+            <Route path="reports" element={<CircuitReports />} />
+            <Route path="maintenance" element={<Maintenance />} />
             <Route path="alerts" element={<Alerts />} />
             <Route path="map" element={<SiteMap />} />
             <Route path="analytics" element={<Analytics />} />
-            <Route path="gateways/LG001" element={<Gateway />} />
+            <Route path="gateways/:device" element={<Gateway />} />
             <Route path="gateways/:device/:relay/:ct" element={<Gateway />} />
             <Route path="settings" element={<Settings />} />
             <Route element={<Protected admin />}>

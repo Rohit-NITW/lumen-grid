@@ -13,7 +13,8 @@ constexpr unsigned sampleCount=400, capacity=128;
 struct Frame {
   uint32_t boot, salt, sequence;
   int64_t uptimeMs, timestamp;
-  char output[10];
+  char output[9]; // DISABLED plus the terminating zero
+  uint8_t reportFormat; // Occupies the original output buffer’s unused final byte.
   uint16_t values[sampleCount];
   uint32_t crc;
 };

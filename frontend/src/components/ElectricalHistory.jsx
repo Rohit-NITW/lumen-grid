@@ -1,3 +1,4 @@
+import { energyMethodLabels } from "./electrical-labels.js";
 import { useRef, useState } from "react";
 import {
   Bar,
@@ -9,19 +10,17 @@ import {
   Tooltip,
   Legend,
   ResponsiveContainer,
-  Brush,
 } from "recharts";
 import { Activity, Download, Expand, Printer } from "lucide-react";
 import toast from "react-hot-toast";
-import { useQuery } from "../context";
+import { useApp, useQuery } from "../context";
 import { currency, number, stamp, todayIST } from "../api";
 import { exportRows, saveFile } from "./report-export";
+import { HistoryRange, CurrentCurves } from "./HistoryRange";
+import { formatHours, energyChange } from "./history-format";
 const windows = [
-  ["live", "Live"],
   ["today", "Today"],
   ["yesterday", "Yesterday"],
-  ["7d", "Last 7 days"],
-  ["30d", "Last 30 days"],
   ["month", "This month"],
   ["lastmonth", "Last month"],
   ["year", "This year"],
@@ -30,26 +29,40 @@ const windows = [
   ["1h", "1 hour"],
   ["6h", "6 hours"],
   ["12h", "12 hours"],
-  ["24h", "24 hours"],
-  ["custom", "Custom"],
 ];
 const metrics = {
   Current: [
-    ["amps", "Average A"],
-    ["max", "Peak A"],
-    ["min", "Lowest A"],
-    ["reference", "Reference A"],
+    ["amps", "Average (A)"],
+    ["max", "Maximum (A)"],
+    ["min", "Minimum (A)"],
+    ["reference", "Reference (A)"],
   ],
-  Power: [["watts", "Estimated average W"]],
-  Units: [["kwh", "Estimated kWh"]],
+  Power: [["watts", "Interval average (W)"], ["meterWatts","Meter sample (W)"]],
+  Units: [["kwh", "Energy (kWh)"]],
   Cost: [["cost", "Estimated ₹"]],
   Hours: [["onHours", "Observed ON hours"]],
   Deviation: [["deviation", "Current deviation %"]],
   Faults: [["faults", "Flagged samples"]],
   Savings: [["saved", "Estimated kWh saved"]],
-  Voltage: [],
+  Voltage: [["volts","Meter sample (V)"]],
 };
-const colors = ["#185cb1", "#b45219", "#096b64", "#9363ca"];
+const colors = {
+  amps: "#185cb1",
+  max: "#ad4e19",
+  min: "#168476",
+  reference: "#865cc1",
+  kwh: "#147967",
+  estimated: "#147967",
+  metered: "#2c67ba",
+  cost: "#866029",
+  onHours: "#6855a0",
+  hours: "#6855a0",
+  groupHours: "#1d6995",
+  watts: "#ad4e19",
+  estimatedWatts: "#ad4e19",
+  measuredWatts: "#237abc",
+  peak: "#ad4e19",
+};
 const dateInput = (s) => new Date(s + "T00:00:00+05:30").getTime();
 function fmt(t) {
   return new Date(t).toLocaleString("en-IN", {
@@ -61,13 +74,17 @@ function fmt(t) {
   });
 }
 export default function ElectricalHistory({
-  deviceId = "LG001",
-  endpoint = "/stage2/LG001",
+  deviceId,
+  endpoint,
+  bulb = false,
 }) {
+  const { refresh, t } = useApp();
   const focus =
     Number(new URLSearchParams(window.location.search).get("at")) || 0;
   const [period, setPeriod] = useState(focus ? "event" : "7d"),
     [dates, setDates] = useState([todayIST(), todayIST()]),
+    [grouping, setGrouping] = useState("auto"),
+    [curves, setCurves] = useState({}),
     [tab, setTab] = useState("Current"),
     [table, setTable] = useState(false),
     [baseline, setBase] = useState(
@@ -76,7 +93,12 @@ export default function ElectricalHistory({
     [drill, setDrill] = useState(null);
   const root = useRef(null),
     chart = useRef(null);
-  const validDates = dates.every(Boolean) && dates[0] <= dates[1];
+  const validDates =
+    period !== "custom" ||
+    (dates.every(Boolean) &&
+      dates[0] <= dates[1] &&
+      dates[0] <= todayIST() &&
+      dateInput(dates[1]) - dateInput(dates[0]) <= 366 * 86400000);
   const query =
     drill ||
     (period === "event"
@@ -85,22 +107,98 @@ export default function ElectricalHistory({
         ? { from: dateInput(dates[0]), to: dateInput(dates[1]) + 86400000 }
         : { window: period });
   const request = useQuery(
-    period === "custom" && !validDates ? null : endpoint + "/electrical",
-    query,
-    { poll: period === "live" ? 8000 : false },
+    !validDates ? null : bulb ? endpoint : endpoint + "/electrical",
+    bulb ? { ...query, grouping } : query,
+    { poll: period === "live" ? 5000 : false },
   );
-  const data = request.data,
-    cols = metrics[tab];
+  const data = request.data;
+  const shared = bulb && data?.shared;
+  const availableMetrics = bulb
+    ? {
+        Current: metrics.Current.map(([k, n]) => [
+          k,
+          shared ? "Group " + n.toLowerCase() : n,
+        ]),
+        Units: [
+          ["metered", "Metered (kWh)"],
+          ["estimated", "Estimated (kWh)"],
+        ],
+        Cost: metrics.Cost,
+        Hours: shared
+          ? [
+              ["groupHours", "Group operating time (h)"],
+              ["hours", "Bulb operating time (h)"],
+            ]
+          : [["hours", "Operating time (h)"]],
+        Power: [
+          ["measuredWatts", "Measured (W)"],
+          ["estimatedWatts", "Estimated (W)"],
+          ...(shared ? [["groupMeterWatts","Group meter (W)"]] : []),
+        ],
+        Voltage: [["volts", "Measured (V)"],...(shared ? [["groupVolts","Group meter (V)"]] : [])],
+        ...(shared
+          ? {
+              "Bulb readings": [
+                ["individualAmps", "Bulb average (A)"],
+                ["peak", "Bulb maximum (A)"],
+              ],
+            }
+          : {}),
+      }
+    : metrics;
+  const selected = availableMetrics[tab] || availableMetrics.Current;
+  const cols =
+    tab === "Current"
+      ? selected.filter(([k]) => k === "amps" || curves[k])
+      : selected;
+  const simulated = !!data?.simulated || !!data?.rows?.some((r) => r.simulated);
+  const titles = {
+    Current: "Current",
+    Units: "Electricity consumption",
+    Cost: "Electricity cost",
+    Hours: "Operating time",
+  };
   const rows = (data?.rows || []).map((r) => ({
     ...r,
+    ...(bulb
+      ? {
+          individualAmps: r.amps,
+          amps: shared ? r.groupAmps : r.amps,
+          max: shared ? r.groupMax : r.peak,
+          min: shared ? r.groupMin : r.min,
+        }
+      : {}),
     saved:
       baseline !== "" && Number(baseline) >= 0 && r.kwh != null
         ? (Number(baseline) * r.coverageMs) / 3600000000 - r.kwh
         : null,
   }));
-  const long = data?.step >= 86400000,
-    name = deviceId + (data?.simulated ? "-simulation" : "") + "-report";
+  const long = data?.step >= 86400000 || (bulb && grouping !== "auto"),
+    name = deviceId + (simulated ? "-simulation" : "") + "-report";
+  const valueText = (v, key) => {
+    if (v == null) return "—";
+    if (key === "cost") return currency(v);
+    if (["onHours", "hours", "groupHours"].includes(key)) return formatHours(v);
+    return number(v, key === "faults" ? 0 : key === "kwh" ? 5 : 3);
+  };
   function download(type) {
+    if (bulb) {
+      const fields = Object.values(availableMetrics).flat();
+      exportRows(
+        [
+          ["From (UTC)", "Until (UTC)", "Source", ...fields.map(([, n]) => n)],
+          ...rows.map((r) => [
+            new Date(r.time).toISOString(),
+            new Date(r.end).toISOString(),
+            r.simulated ? "Simulation" : "Device",
+            ...fields.map(([k]) => r[k]),
+          ]),
+        ],
+        type,
+        name,
+      );
+      return;
+    }
     const headers = [
       "Time (IST)",
       "Source",
@@ -109,8 +207,11 @@ export default function ElectricalHistory({
       "Lowest A",
       "Peak A",
       "Reference A",
-      "Rated power estimate (W)",
-      "Estimated kWh",
+      "Interval average (W)",
+      "Meter voltage (V)",
+      "Meter active power (W)",
+      "Energy sources",
+      "Energy (kWh)",
       "Estimated cost (INR)",
       "Observed ON hours",
       "Observed hours",
@@ -128,6 +229,9 @@ export default function ElectricalHistory({
           r.max,
           r.reference,
           r.watts,
+          r.volts,
+          r.meterWatts,
+          r.methods?.join(", "),
           r.kwh,
           r.cost,
           r.onHours,
@@ -168,11 +272,7 @@ export default function ElectricalHistory({
       toast.error("The chart image could not be saved.");
     }
   }
-  const prev = data?.previous?.kwh,
-    delta =
-      prev > 0 && data?.totals.kwh != null
-        ? (data.totals.kwh / prev - 1) * 100
-        : null;
+  const delta = energyChange(data?.totals, data?.previous);
   return (
     <section
       className="panel electrical-report"
@@ -182,9 +282,15 @@ export default function ElectricalHistory({
       <div className="panel-heading">
         <div>
           <h2>
-            <Activity size={18} /> Electrical history
+            <Activity size={18} />{" "}
+            {bulb ? "Bulb history" : "Electrical history"}
           </h2>
-          <p>{deviceId} · India Standard Time</p>
+          <p>
+            {deviceId} · India Standard Time{" "}
+            {simulated && (
+              <span className="history-source"> · Simulated history</span>
+            )}
+          </p>
         </div>
         <button
           className="icon-button"
@@ -201,76 +307,62 @@ export default function ElectricalHistory({
         </button>
       </div>
       <div className="report-body">
-        <div className="report-filters">
-          <label>
-            Time period{" "}
-            <select
-              value={period}
-              onChange={(e) => {
-                setDrill(null);
-                setPeriod(e.target.value);
-              }}
-            >
-              {period === "event" && (
-                <option value="event">Around alert</option>
-              )}
-              {windows.map(([k, n]) => (
-                <option key={k} value={k}>
-                  {n}
-                </option>
-              ))}
-            </select>
-          </label>
-          {["live", "7d", "30d"].map((k) => (
-            <button
-              key={k}
-              className={
-                "button secondary " + (!drill && period === k ? "selected" : "")
-              }
-              onClick={() => {
-                setDrill(null);
-                setPeriod(k);
-              }}
-            >
-              {windows.find((x) => x[0] === k)[1]}
-            </button>
-          ))}
-          {drill && (
-            <button className="button secondary" onClick={() => setDrill(null)}>
-              Back to period
-            </button>
-          )}
-        </div>
-        {period === "custom" && (
-          <div className="report-filters">
-            {["From", "Through"].map((n, i) => (
-              <label key={n}>
-                {n}{" "}
-                <input
-                  type="date"
-                  value={dates[i]}
-                  onChange={(e) =>
-                    setDates(
-                      dates.map((d, j) => (j === i ? e.target.value : d)),
-                    )
-                  }
-                />
-              </label>
-            ))}
-            {!validDates && (
-              <span role="alert">Choose a valid date range.</span>
-            )}
-          </div>
+        <HistoryRange
+          period={period}
+          dates={dates}
+          setDates={setDates}
+          change={(key) => {
+            setDrill(null);
+            setPeriod(key);
+          }}
+          extra={
+            period === "event"
+              ? [["event", "Around alert"], ...windows]
+              : windows
+          }
+        />
+        {drill && (
+          <button className="button secondary" onClick={() => setDrill(null)}>
+            Back to period
+          </button>
         )}
-        {request.error && <p role="alert">{request.error}</p>}
+        {!validDates && (
+          <p role="alert">
+            Choose an ordered date range of up to one year starting today or
+            earlier.
+          </p>
+        )}
+        {period === "live" && <small>Refreshing every 5 seconds.</small>}
+        {request.error && (
+          <p role="alert">
+            {request.error}{" "}
+            <button className="button secondary" onClick={refresh}>
+              Retry
+            </button>
+          </p>
+        )}
         {request.loading && <p>Loading report…</p>}
         {data && !request.error && !request.loading && validDates && (
           <>
             <div className="report-numbers">
               {[
-                ["Estimated units", number(data.totals.kwh, 5) + " kWh"],
-                ["Estimated cost", currency(data.totals.cost, 4)],
-                ["Time ON", number(data.totals.onHours, 3) + " h"],
+                [
+                  "Consumption",
+                  data.totals.kwh == null
+                    ? "—"
+                    : number(data.totals.kwh, 4) + " kWh",
+                ],
+                ["Estimated cost", currency(data.totals.cost)],
+                [
+                  shared ? "Group operating time" : "Operating time",
+                  formatHours(
+                    bulb
+                      ? shared
+                        ? data.totals.groupHours
+                        : data.totals.hours
+                      : data.totals.onHours,
+                  ),
+                ],
                 ["Data coverage", number(data.totals.coveragePercent, 1) + "%"],
               ].map(([label, value]) => (
                 <div key={label}>
@@ -279,26 +371,48 @@ export default function ElectricalHistory({
                 </div>
               ))}
             </div>
+            {!bulb && data.totals.methods?.length>0 && (
+              <p>{data.totals.methods.map(method=>t(energyMethodLabels[method])).join(" · ")}</p>
+            )}
             <p>
               {delta == null
-                ? "Comparison unavailable for the preceding period."
+                ? "Energy comparison unavailable for this period."
                 : number(Math.abs(delta), 1) +
                   "% " +
                   (delta < 0 ? "less" : "more") +
                   " energy than the preceding equal-length period. Previous coverage " +
                   number(data.previous.coveragePercent, 1) +
                   "%."}{" "}
-              Missing intervals are excluded.
+              Gaps count as unknown time.
             </p>
             <div className="report-filters">
               <label>
-                Show{" "}
+                Graph{" "}
                 <select value={tab} onChange={(e) => setTab(e.target.value)}>
-                  {Object.keys(metrics).map((v) => (
-                    <option key={v}>{v}</option>
+                  {Object.keys(availableMetrics).map((v) => (
+                    <option key={v} value={v}>
+                      {titles[v] || v}
+                    </option>
                   ))}
                 </select>
               </label>
+              {bulb && (
+                <label>
+                  Group by
+                  <select
+                    value={grouping}
+                    onChange={(e) => setGrouping(e.target.value)}
+                  >
+                    {["auto", "daily", "weekly", "monthly"].map((v) => (
+                      <option key={v} value={v}>
+                        {v === "auto"
+                          ? "Automatic"
+                          : v[0].toUpperCase() + v.slice(1)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <button
                 className="button secondary"
                 onClick={() => setTable(!table)}
@@ -306,6 +420,9 @@ export default function ElectricalHistory({
                 {table ? "Show graph" : "Show table"}
               </button>
             </div>
+            {tab === "Current" && (
+              <CurrentCurves value={curves} change={setCurves} />
+            )}
             {tab === "Savings" && (
               <label>
                 Baseline watts running continuously during observed time{" "}
@@ -324,10 +441,9 @@ export default function ElectricalHistory({
                 />
               </label>
             )}
-            {tab === "Voltage" ? (
+            {tab === "Voltage" && !bulb && !data.voltageMeasured ? (
               <p>
-                Voltage is unavailable. This channel provides current samples
-                only.
+                No time-linked voltage measurements for this period.
               </p>
             ) : table ? (
               <div className="report-table">
@@ -345,21 +461,34 @@ export default function ElectricalHistory({
                       <tr key={r.time}>
                         <td>{fmt(r.time)}</td>
                         {cols.map(([k]) => (
-                          <td key={k}>{number(r[k], 4)}</td>
+                          <td key={k}>{valueText(r[k], k)}</td>
                         ))}
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+            ) : !rows.some((r) => cols.some(([k]) => r[k] != null)) ? (
+              <p role="status">
+                No readings for this graph in the selected period.
+              </p>
             ) : (
               <>
-                <div className="report-chart" ref={chart}>
+                <div
+                  className="report-chart"
+                  ref={chart}
+                  role="img"
+                  aria-label={(titles[tab] || tab) + " history"}
+                >
                   <ResponsiveContainer width="100%" height={270}>
                     <ComposedChart
                       data={rows}
                       onClick={(s) => {
-                        if (long && s?.activeLabel != null) {
+                        if (
+                          long &&
+                          (!bulb || grouping === "auto") &&
+                          s?.activeLabel != null
+                        ) {
                           const from = Number(s.activeLabel);
                           setDrill({
                             from,
@@ -385,10 +514,13 @@ export default function ElectricalHistory({
                       <YAxis width={66} domain={["auto", "auto"]} />
                       <Tooltip
                         labelFormatter={fmt}
-                        formatter={(v, n) => [number(v, 5), n]}
+                        formatter={(v, n, item) => [
+                          valueText(v, item.dataKey),
+                          n,
+                        ]}
                       />
                       <Legend />
-                      {cols.map(([k, n], i) =>
+                      {cols.map(([k, n]) =>
                         [
                           "Units",
                           "Cost",
@@ -400,7 +532,7 @@ export default function ElectricalHistory({
                             key={k}
                             dataKey={k}
                             name={n}
-                            fill={colors[i]}
+                            fill={colors[k] || "#185cb1"}
                             isAnimationActive={false}
                           />
                         ) : (
@@ -409,20 +541,21 @@ export default function ElectricalHistory({
                             type="linear"
                             dataKey={k}
                             name={n}
-                            stroke={colors[i]}
-                            dot={rows.length < 32}
+                            stroke={colors[k] || "#185cb1"}
+                            strokeWidth={k === "amps" ? 2.5 : 1.8}
+                            strokeDasharray={
+                              k === "reference" ? "5 4" : undefined
+                            }
+                            dot={rows.length < 32 ? { r: 2 } : false}
                             connectNulls={false}
                             isAnimationActive={false}
                           />
                         ),
                       )}
-                      {rows.length > 2 && (
-                        <Brush dataKey="time" tickFormatter={fmt} height={20} />
-                      )}
                     </ComposedChart>
                   </ResponsiveContainer>
                 </div>
-                {long && (
+                {long && (!bulb || grouping === "auto") && (
                   <small>
                     Select a day in the graph to see its hourly readings.
                   </small>
@@ -444,9 +577,9 @@ export default function ElectricalHistory({
               </button>
               <button
                 className="button secondary"
-                onClick={() => window.print()}
+                onClick={() => download("pdf")}
               >
-                <Printer size={15} /> Print / PDF
+                <Printer size={15} /> Download PDF
               </button>
               {!table && cols.length > 0 && (
                 <button className="button secondary" onClick={saveImage}>

@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 const { chromium } = createRequire(
   new URL("../../stage2/Website/tests/package.json", import.meta.url),
 )("playwright-core");
-const base = "http://localhost:4384";
+const base = "http://127.0.0.1:4384";
 const config = await (await fetch(base + "/api/config")).json();
 assert.equal(
   config.stage2_local_review,
@@ -60,14 +60,14 @@ try {
   await page.goto(base + "/settings");
   await page.getByLabel("View", { exact: true }).selectOption("advanced");
   await page.goto(base + "/locations");
-  await page.locator(".location-card").filter({ hasText: "NITW" }).click();
+  await page.locator(".location-card").filter({ hasText: "NIT Warangal" }).click();
   await page
     .locator(".division-card")
     .filter({ hasText: "Administrative Block" })
     .click();
   await page.locator(".wattage-card").filter({ hasText: "30W" }).click();
   await page.getByRole("link", { name: "LG001", exact: true }).click();
-  await page.getByRole("heading", { name: "Consumption summary" }).waitFor();
+  await page.getByRole("heading", { name: "Entrance Streetlight" }).waitFor();
   await page
     .getByRole("button", { name: "Report history", exact: true })
     .click();
@@ -78,7 +78,7 @@ try {
   await page.waitForURL(base + "/gateways/LG001");
   await page
     .getByRole("navigation", { name: "Breadcrumb" })
-    .getByRole("link", { name: "NITW" })
+    .getByRole("link", { name: "NIT Warangal" })
     .waitFor();
   await page
     .getByRole("navigation", { name: "Breadcrumb" })
@@ -89,8 +89,9 @@ try {
     .waitFor();
   await page.getByRole("img", { name: /RMS history, \d+ points/ }).waitFor();
   console.log(
-    "Moderator session navigated NITW / Administrative Block / 30W / LG001 device history to native gateway, both charts visible.",
+    "Moderator session navigated NIT Warangal / Administrative Block / 30W / LG001 device history to native gateway, both charts visible.",
   );
+  await page.getByText("Advanced calibration settings", {exact: true}).click();
   const original = await snap(page);
   const start = page.getByRole("button", { name: "Start calibration" });
   await page.getByLabel("Measured reference current").fill("0.15");
@@ -162,33 +163,16 @@ try {
       "Restored a previous calibration, then reactivated the six-window review profile.",
     );
   }
-  for (const state of ["ON", "OFF"]) {
-    const initial = (await snap(page)).gateway.commandId;
-    await page
-      .getByRole("slider", { name: "Test relay switch" })
-      .press(state === "ON" ? "End" : "Home");
-    await action(
-      page,
-      page.getByRole("button", { name: "Confirm " + state }),
-      "relay",
-    );
-    await page.waitForFunction(
-      ({ initial, state }) => {
-        const panel = document.querySelector(".gateway-stack .gateway-section");
-        const field = (name) =>
-          [...panel.querySelectorAll("dl>div")].find(
-            (row) => row.firstChild.textContent === name,
-          )?.lastChild.textContent;
-        return (
-          field("Commanded state") === state &&
-          field("Command ID") !== initial &&
-          field("Command response") === "TEST_RECEIVED" &&
-          field("Reported output") === "Disabled"
-        );
-      },
-      { initial, state },
-    );
+  const light = page.getByRole("switch", { name: /ON\/OFF switch/i }).first();
+  for (let i = 0; i < 2; i++) {
+    const on = await light.getAttribute("aria-checked") === "true";
+    await action(page, light, "relay");
+    await page.getByText("Light is " + (on ? "OFF" : "ON"), { exact: true }).first().waitFor();
+    const { gateway } = await snap(page);
+    assert.equal(gateway.ackResult, "TEST_RECEIVED");
+    assert.equal(gateway.output, "DISABLED");
   }
+  await page.getByText("Advanced reading history", {exact:true}).click();
   const older = page.getByRole("button", { name: "Older", exact: true });
   await older.click();
   await page.getByText("Page 2", { exact: true }).waitFor();
@@ -205,7 +189,7 @@ try {
   console.log(
     "Three OFF/ON calibration cycles saved six waveform IDs and timestamps, TEST ON/OFF receipts left output disabled, paged history and CSV verified.",
   );
-  const seedVersion = "review-reference-2026-02";
+  const seedVersion = original.activeVersion || "review-reference-2026-02";
   await page.getByLabel("Profile version").selectOption(seedVersion);
   await action(
     page,
@@ -227,7 +211,7 @@ try {
     .getByRole("link", { name: "Calibration", exact: true })
     .click();
   await admin.page
-    .getByText("Read-only relay access.", { exact: false })
+    .getByText("An authorized operator is required to switch this light.", { exact: false })
     .waitFor();
   assert.equal(
     await admin.page
@@ -240,7 +224,7 @@ try {
   const read = await snap(admin.page);
   assert.equal(read.capabilities.canOperate, false);
   assert.equal(read.activeVersion, seedVersion);
-  assert.equal(read.profile.referenceAmps, 0.146);
+  assert.equal(read.profile.referenceAmps, original.profile?.referenceAmps ?? 0.146);
   assert.notEqual(read.session?.status, "running");
   assert.equal(read.gateway.output, "DISABLED");
   assert.deepEqual(admin.errors, []);

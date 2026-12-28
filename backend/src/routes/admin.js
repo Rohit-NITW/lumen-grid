@@ -98,6 +98,7 @@ adminRouter.put("/users/:id/access", async (req, res) => {
   const input = z
     .object({
       role: z.enum(accessRoles),
+      location_id: z.number().int().positive().optional(),
       denied: z
         .array(z.enum(permissions.filter((p) => p !== "monitor")))
         .max(permissions.length)
@@ -105,6 +106,7 @@ adminRouter.put("/users/:id/access", async (req, res) => {
     })
     .strict()
     .parse(req.body);
+  if ((input.role==="LOCATION_ADMIN") !== (input.location_id!=null)) throw new ApiError(400,"Choose one assigned location for a location administrator.");
   if (id === req.user.id)
     throw new ApiError(
       409,
@@ -124,12 +126,12 @@ adminRouter.put("/users/:id/access", async (req, res) => {
         "Approve the account before changing its access.",
       );
     const previous = {
-      role: effectiveRole(target),
+      role: effectiveRole(target), location_id: target.access_location_id,
       denied: target.denied_permissions,
     };
     await target.update(
       {
-        access_role: input.role,
+        access_role: input.role, access_location_id: input.location_id ?? null,
         denied_permissions: [...new Set(input.denied)],
       },
       { transaction },

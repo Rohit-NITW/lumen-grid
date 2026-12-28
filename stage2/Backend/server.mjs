@@ -1,3 +1,4 @@
+import legacyChannel from "./legacy-channel.json" with {type:"json"};
 import {physicalPermission,isolatedRelayFixture} from "./commissioning.mjs";
 import {mountHistory} from "./history.mjs";
 import express from "express";
@@ -8,27 +9,19 @@ import { Coordinator } from "./coordinator.mjs";
 import { firebaseTransport } from "./transport.mjs";
 
 export function channelsConfig(input) {
-  const channels = JSON.parse(
-    input || '[{"device":"LG001","relay":"RLY1","ct":"CT1"}]',
-  );
-  if (!Array.isArray(channels) || channels.length !== 1)
-    throw Error("Configure exactly one channel");
-  const [c] = channels;
-  if (![c.device, c.relay, c.ct].every(validKey))
-    throw Error("Invalid channel");
-  if (
-    c.automaticCommissioned != null &&
-    typeof c.automaticCommissioned !== "boolean"
-  )
-    throw Error("Invalid commissioning flag");
-  for (const key of ["ratedWatts", "tariff"])
-    if (
-      c[key] != null &&
-      (!Number.isFinite(c[key]) ||
-        c[key] < 0 ||
-        (key === "ratedWatts" && c[key] === 0))
-    )
-      throw Error("Invalid " + key);
+  const channels=input ? JSON.parse(input) : [{...legacyChannel}];
+  if(!Array.isArray(channels)) throw Error("Configure a list of channels.");
+  const relays=new Set(), sensorCounts=new Map();
+  for(const c of channels) {
+    if(!c || ![c.device,c.relay,c.ct].every(validKey)) throw Error("Invalid channel");
+    const relayAddress=c.device+"/"+c.relay, sensorAddress=c.device+"/"+c.ct;
+    if(relays.has(relayAddress)) throw Error("A physical relay can only have one current sensor mapping.");
+    relays.add(relayAddress); sensorCounts.set(sensorAddress,(sensorCounts.get(sensorAddress)??0)+1);
+    if(c.automaticCommissioned!=null && typeof c.automaticCommissioned!=="boolean") throw Error("Invalid commissioning flag");
+    for(const key of ["ratedWatts","tariff"]) if(c[key]!=null &&
+       (!Number.isFinite(c[key]) || c[key]<0 || (key==="ratedWatts" && c[key]===0))) throw Error("Invalid "+key);
+  }
+  for(const c of channels) c.sensorShared=sensorCounts.get(c.device+"/"+c.ct)>1;
   return channels;
 }
 
@@ -85,6 +78,8 @@ export function buildApp({ storage, io, channels, coordinator, portalOrigin }) {
   app.post(route + "/:action", async (req, res) => {
     if (!req.is("application/json") || !req.body || Array.isArray(req.body))
       throw clientError("Expected a JSON object");
+    if(req.channel.sensorShared && ["start","collect","restore"].includes(req.params.action))
+      throw clientError("This current sensor is shared across relays. Independent calibration requires a dedicated sensor.",409);
     await coordinator.operate(
       req.channel,
       req.params.action,
@@ -109,9 +104,9 @@ export function buildApp({ storage, io, channels, coordinator, portalOrigin }) {
 }
 export function startStandalone({emulatedRelayTest=false}={}) {
   if(emulatedRelayTest && !isolatedRelayFixture(process.env))throw Error("A loopback demo project is required.");
-  const channels = channelsConfig(process.env.CHANNELS_JSON),
-    storage = new Storage(process.env.STORE_PATH || "stage2.sqlite");
-  for(const c of channels)c.automaticCommissioned=c.automaticCommissioned===true &&
+  const channels = channelsConfig(process.env.CHANNELS_JSON ?? process.env.STAGE2_CHANNELS),
+    storage = new Storage(process.env.STORE_PATH || "stage2.sqlite", Date.now, { source: emulatedRelayTest ? "simulation" : "physical" });
+  for(const c of channels)c.automaticCommissioned=!c.sensorShared && c.automaticCommissioned===true &&
     (emulatedRelayTest || physicalPermission(process.env,c,"automatic"));
   const io = firebaseTransport({
     credential: applicationDefault(),

@@ -1,3 +1,4 @@
+import { registerSchedulePolicies } from "./schedule-policies.js";
 import { Router } from "express";
 import { z } from "zod";
 import { authenticate } from "../middleware/auth.js";
@@ -11,6 +12,7 @@ import {
   siteFor,
   correctionsFor,
   currentOverrides,
+  recordManualOverride,
   buildPlan,
   savedGroups,
 } from "../services/automation.js";
@@ -104,6 +106,7 @@ async function checked(group, policy) {
     }
   }
 }
+registerSchedulePolicies(r, { read, write });
 r.get("/", read, async (req, res) => {
   const [groups, deliveries, versions, templates, rotations, overrides] =
     await Promise.all([
@@ -283,6 +286,7 @@ r.post("/save", write, async (req, res) => {
   }
   const saved = await sequelize.transaction(async (transaction) => {
     const out = [];
+    await query("SELECT pg_advisory_xact_lock(805013)", [], transaction);
     for (const n of [...groups].sort((a, b) => a - b)) {
       const [v] = await query(
         "INSERT INTO automation_versions(group_id,payload,actor) VALUES($1,$2::jsonb,$3) RETURNING id",
@@ -290,12 +294,14 @@ r.post("/save", write, async (req, res) => {
         transaction,
       );
       out.push(v.id);
-      if (sync)
+      if (sync) {
+        await exec("DELETE FROM automation_scope_policies WHERE group_id=$1", [n], transaction);
         await exec(
           "INSERT INTO automation_delivery(group_id,version_id) VALUES($1,$2) ON CONFLICT(group_id) DO UPDATE SET version_id=$2,fingerprint=NULL,receipt=NULL",
           [n, v.id],
           transaction,
         );
+      }
     }
     return out;
   });
@@ -315,6 +321,7 @@ r.post("/templates", write, async (req, res) => {
 r.post("/overrides", control, async (req, res) => {
   const groupIds = ids.parse(req.body.groupIds),
     state = z.enum(["ON", "OFF"]).parse(req.body.state ?? "ON"),
+    kind = z.enum(["rain","manual"]).parse(req.body.kind ?? "rain"),
     duration = z
       .union([
         z.number().int().min(1).max(10080),
@@ -329,11 +336,8 @@ r.post("/overrides", control, async (req, res) => {
     let end = null;
     if (typeof duration === "number") end = now + duration * 60000;
     else if (duration === "next") {
-      const [v] = await query(
-        "SELECT v.payload FROM automation_delivery d JOIN automation_versions v ON v.id=d.version_id WHERE d.group_id=$1",
-        [n],
-      );
-      if (!v) invalid("Save and sync a schedule for this group first.");
+      const [v] = await savedGroups(n);
+      if (!v?.payload?.intervals?.length) invalid("Save and sync a schedule for this group first.");
       end = windows(
         v.payload,
         site,
@@ -361,12 +365,14 @@ r.post("/overrides", control, async (req, res) => {
     records.push([n, end ? new Date(end) : null]);
   }
   await sequelize.transaction(async (t) => {
-    for (const [n, end] of records)
+    for (const [n, end] of records.sort((a,b)=>a[0]-b[0])) {
+      if (kind==="manual") {await recordManualOverride(n,state,end,actor(req),t);continue;}
       await exec(
         "INSERT INTO automation_overrides(group_id,kind,state,expires_at,actor) VALUES($1,'rain',$2,$3,$4)",
         [n, state, end, actor(req)],
         t,
       );
+    }
   });
   res.sendStatus(201);
 });

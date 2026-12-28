@@ -1,3 +1,4 @@
+import { enforceLocation } from "./location-access.js";
 import jwt from "jsonwebtoken";
 import { User } from "../models/index.js";
 import { config } from "../config/env.js";
@@ -35,6 +36,7 @@ export async function authenticate(req, res, next) {
   if (!user || user.approval_status !== "APPROVED")
     throw new ApiError(403, "This account is not approved.", "NOT_APPROVED");
   req.user = user;
+  if (!req.locationChecked) { await enforceLocation(req,res); req.locationChecked=true; }
   next();
 }
 export function requireModerator(req, res, next) {

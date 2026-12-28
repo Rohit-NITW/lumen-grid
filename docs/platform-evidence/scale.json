@@ -1,0 +1,24 @@
+{
+  "controllers": 100,
+  "circuits": 1000,
+  "captures": 3000,
+  "samplesProcessed": 1200000,
+  "ingestSeconds": 0.862,
+  "capturesPerSecond": 3481.1,
+  "read1000HistoriesMs": 40,
+  "duplicate1000Ms": 15,
+  "rowsAfterDuplicates": 3000,
+  "sqliteBytes": 15392768,
+  "peakProcessRssMiB": 69.2,
+  "summary1000Ms": 251,
+  "payloadBytes": {
+    "physicalSummary": 392,
+    "physicalWaveform": 2275,
+    "reviewPackedWaveform": 1090
+  },
+  "referenceFiveMinuteSamplesPerDay": 288000,
+  "referenceOneMinuteControllerHeartbeatsPerDay": 144000,
+  "physicalSummaryJsonBytesPerDayAtFiveMinutes": 112896000,
+  "physicalWaveformJsonBytesPerDayAtFiveMinutes": 655200000,
+  "transport": "Single-process local durable receiver benchmark. Excludes TLS, Firebase protocol, cellular framing and radio reconnects."
+}

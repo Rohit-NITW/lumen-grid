@@ -1,0 +1,240 @@
+{
+  "channel": {
+    "device": "LG002",
+    "relay": "RLY1",
+    "ct": "CT1"
+  },
+  "version": "2782e160-aa67-4dd7-9f9e-a234de30d98b",
+  "profile": {
+    "noise": 1.9267439886022677,
+    "baseline": 26.026897413146433,
+    "statistics": {
+      "meanOff": 1.9229137319626286,
+      "meanOn": 25.977036267364102,
+      "medianOff": 1.9267439886022677,
+      "medianOn": 26.026897413146433,
+      "offRange": 0.12044445695422223,
+      "onRange": 0.2737855143907737,
+      "separation": 23.83399210515763,
+      "separationToSpread": 23.83399210515763,
+      "quality": "High separation"
+    },
+    "offThreshold": 9.925884867172464,
+    "onThreshold": 17.870548902225007,
+    "referenceAmps": 1.46,
+    "amperesPerCount": 0.05625015937814605,
+    "context": {
+      "device": "LG002",
+      "relay": "RLY1",
+      "ct": "CT1",
+      "organizationId": 1,
+      "locationId": 1,
+      "divisionId": 1,
+      "locationName": "NIT Warangal",
+      "divisionName": "Administrative Block",
+      "controllerName": "Administrative Block controller",
+      "relayName": "Transit approach",
+      "controllerId": 48,
+      "relayId": 48,
+      "sensorId": 23,
+      "circuitId": "10",
+      "hardwareConfigurationVersion": 1,
+      "bulbs": [
+        {
+          "id": 41,
+          "code": "TR-A-01",
+          "watts": 30
+        },
+        {
+          "id": 42,
+          "code": "TR-A-02",
+          "watts": 30
+        },
+        {
+          "id": 43,
+          "code": "TR-A-03",
+          "watts": 30
+        },
+        {
+          "id": 44,
+          "code": "TR-A-04",
+          "watts": 30
+        },
+        {
+          "id": 45,
+          "code": "TR-A-05",
+          "watts": 30
+        },
+        {
+          "id": 46,
+          "code": "TR-A-06",
+          "watts": 30
+        },
+        {
+          "id": 47,
+          "code": "TR-A-07",
+          "watts": 30
+        },
+        {
+          "id": 48,
+          "code": "TR-A-08",
+          "watts": 30
+        },
+        {
+          "id": 49,
+          "code": "TR-A-09",
+          "watts": 30
+        },
+        {
+          "id": 50,
+          "code": "TR-A-10",
+          "watts": 30
+        }
+      ]
+    },
+    "operator": "candela-review-moderator",
+    "profileVersion": "2782e160-aa67-4dd7-9f9e-a234de30d98b",
+    "offReadings": [
+      1.9812208321199203,
+      1.9267439886022677,
+      1.860776375165698
+    ],
+    "onReadings": [
+      26.088998451668324,
+      26.026897413146433,
+      25.81521293727755
+    ],
+    "source": "simulated",
+    "session": "2782e160-aa67-4dd7-9f9e-a234de30d98b",
+    "groupVersion": 1,
+    "conversion": "verified-reference",
+    "observations": [
+      {
+        "state": "OFF",
+        "confirmedAt": 1798469181248,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-7cec4d3c-00000035",
+        "capturedAt": 1798469190326,
+        "filteredRms": 1.9812208321199203
+      },
+      {
+        "state": "ON",
+        "confirmedAt": 1798469191362,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-7cec4d3c-00000037",
+        "capturedAt": 1798469201300,
+        "filteredRms": 26.088998451668324
+      },
+      {
+        "state": "OFF",
+        "confirmedAt": 1798469201449,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-7cec4d3c-00000038",
+        "capturedAt": 1798469206827,
+        "filteredRms": 1.9267439886022677
+      },
+      {
+        "state": "ON",
+        "confirmedAt": 1798469211509,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-7cec4d3c-0000003a",
+        "capturedAt": 1798469217846,
+        "filteredRms": 26.026897413146433
+      },
+      {
+        "state": "OFF",
+        "confirmedAt": 1798469221707,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-7cec4d3c-0000003c",
+        "capturedAt": 1798469228826,
+        "filteredRms": 1.860776375165698
+      },
+      {
+        "state": "ON",
+        "confirmedAt": 1798469231835,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-7cec4d3c-0000003e",
+        "capturedAt": 1798469239497,
+        "filteredRms": 25.81521293727755
+      }
+    ],
+    "completedAt": 1798469241954,
+    "detectedAmps": 1.4480596823340375,
+    "sensorCalibration": {
+      "version": "2782e160-aa67-4dd7-9f9e-a234de30d98b",
+      "device": "LG002",
+      "ct": "CT1",
+      "sensorId": 23,
+      "amperesPerCount": 0.05625015937814605,
+      "method": "verified-reference",
+      "referenceAmps": 1.46,
+      "completedAt": 1798469241954,
+      "operator": "candela-review-moderator",
+      "hardwareConfigurationVersion": 1
+    },
+    "circuitReference": {
+      "version": "2782e160-aa67-4dd7-9f9e-a234de30d98b",
+      "device": "LG002",
+      "relay": "RLY1",
+      "ct": "CT1",
+      "circuitId": "10",
+      "bulbs": [
+        {
+          "id": 41,
+          "code": "TR-A-01",
+          "watts": 30
+        },
+        {
+          "id": 42,
+          "code": "TR-A-02",
+          "watts": 30
+        },
+        {
+          "id": 43,
+          "code": "TR-A-03",
+          "watts": 30
+        },
+        {
+          "id": 44,
+          "code": "TR-A-04",
+          "watts": 30
+        },
+        {
+          "id": 45,
+          "code": "TR-A-05",
+          "watts": 30
+        },
+        {
+          "id": 46,
+          "code": "TR-A-06",
+          "watts": 30
+        },
+        {
+          "id": 47,
+          "code": "TR-A-07",
+          "watts": 30
+        },
+        {
+          "id": 48,
+          "code": "TR-A-08",
+          "watts": 30
+        },
+        {
+          "id": 49,
+          "code": "TR-A-09",
+          "watts": 30
+        },
+        {
+          "id": 50,
+          "code": "TR-A-10",
+          "watts": 30
+        }
+      ],
+      "referenceAmps": 1.46,
+      "groupVersion": 1,
+      "offThreshold": 9.925884867172464,
+      "onThreshold": 17.870548902225007,
+      "sensorVersion": "2782e160-aa67-4dd7-9f9e-a234de30d98b"
+    }
+  }
+}

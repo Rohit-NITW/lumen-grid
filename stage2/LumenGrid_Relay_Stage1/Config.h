@@ -25,14 +25,28 @@ constexpr int RELAY_PIN = -1;        // Keep -1 until the board net is traced.
 constexpr int RELAY_ACTIVE_LOW = -1; // Unknown=-1, active HIGH=0, active LOW=1.
 
 // The single channel selected for this firmware image and its Firebase identity.
-constexpr char DEVICE_ID[] = "LG001";
-constexpr char RELAY_ID[] = "RLY1";
-constexpr char CT_ID[] = "CT1";
-constexpr bool sameChannelId(const char* a, const char* b) {
-  return *a == *b && (*a == '\0' || sameChannelId(a+1,b+1));
+#ifndef LUMENGRID_DEVICE_ID
+#define LUMENGRID_DEVICE_ID "LG001"
+#endif
+#ifndef LUMENGRID_RELAY_ID
+#define LUMENGRID_RELAY_ID "RLY1"
+#endif
+#ifndef LUMENGRID_CT_ID
+#define LUMENGRID_CT_ID "CT1"
+#endif
+constexpr char DEVICE_ID[] = LUMENGRID_DEVICE_ID;
+constexpr char RELAY_ID[] = LUMENGRID_RELAY_ID;
+constexpr char CT_ID[] = LUMENGRID_CT_ID;
+constexpr bool keyCharacter(char c) {
+  return (c>='A'&&c<='Z') || (c>='a'&&c<='z') || (c>='0'&&c<='9') || c=='_' || c=='-';
 }
-static_assert(sameChannelId(DEVICE_ID,"LG001") && sameChannelId(RELAY_ID,"RLY1") &&
-              sameChannelId(CT_ID,"CT1"), "This single-channel image is assigned to LG001/RLY1/CT1");
+template<unsigned N> constexpr bool validChannelKey(const char (&key)[N]){
+  if(N<2||N>65)return false;
+  for(unsigned i=0;i<N-1;i++)if(!keyCharacter(key[i]))return false;
+  return true;
+}
+static_assert(validChannelKey(DEVICE_ID) && validChannelKey(RELAY_ID) && validChannelKey(CT_ID),
+  "Provision a 1..64 character controller, relay and CT identity using letters, digits, - or _");
 constexpr char DB_HOST[] = "lumengrid-562ca-default-rtdb.asia-southeast1.firebasedatabase.app";
 constexpr char EMAIL[] = "";        // LG001 device account, entered locally.
 constexpr char PASSWORD[] = "";

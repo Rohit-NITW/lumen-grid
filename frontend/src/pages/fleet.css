@@ -1,0 +1,222 @@
+.fleet-page {
+  display: grid;
+  gap: 1rem;
+}
+.fleet-page > h1 {
+  margin: 0;
+}
+.fleet-pick,
+.fleet-cal-form {
+  padding: clamp(1rem, 2.4vw, 1.8rem);
+}
+.fleet-page h2,
+.fleet-pick h2 {
+  font-size: 1.2rem;
+  margin: 0.25rem 0 0.85rem;
+}
+.fleet-fields,
+.fleet-help-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 1rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.fleet-help-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+}
+.fleet-fields label,
+.fleet-line label {
+  display: grid;
+  gap: 0.35rem;
+  font-weight: 600;
+}
+.fleet-fields input,
+.fleet-fields select,
+.fleet-line input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.45rem 0.65rem;
+  font: inherit;
+  color: inherit;
+  background: var(--panel, #fff);
+  border: 1px solid #9daab7;
+  border-radius: 7px;
+}
+.fleet-check {
+  display: flex !important;
+  gap: 0.6rem;
+  align-items: center;
+}
+.fleet-check input {
+  width: auto;
+}
+.fleet-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.fleet-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  margin: 1rem 0;
+}
+.fleet-stats dt {
+  font-size: 0.86rem;
+}
+.fleet-stats dd {
+  font-size: 1.15rem;
+  font-weight: 650;
+  margin: 0;
+}
+.fleet-pick details,
+.fleet-cal-form details {
+  margin: 0.7rem 0;
+}
+.fleet-cal-form {
+  max-width: 760px;
+  width: 100%;
+}
+.fleet-help-grid article {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+.fleet-help-grid p {
+  flex: 1;
+  margin: 0 0 1rem;
+}
+.fleet-help-grid svg {
+  color: #287289;
+}
+.fleet-guide-target {
+  outline: 4px solid #f59e0b !important;
+  outline-offset: 3px;
+  scroll-margin: 80px;
+}
+.fleet-tour {
+  position: fixed;
+  bottom: 1rem;
+  right: 1rem;
+  max-width: min(395px, calc(100% - 2rem));
+  padding: 1rem 1.25rem;
+  background: #fff;
+  color: #152436;
+  border: 1px solid #9db4c6;
+  box-shadow: 0 8px 40px #142a4330;
+  border-radius: 12px;
+  z-index: 80;
+}
+.fleet-tour p {
+  margin: 0.55rem 0;
+}
+.fleet-tour footer {
+  display: flex;
+  gap: 0.5rem;
+}
+.fleet-context-help {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  margin: 0.3rem 0 1rem;
+}
+.fleet-context-help button {
+  font: inherit;
+  font-size: 0.86rem;
+  border: 0;
+  background: transparent;
+  color: var(--primary, #2860a2);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.sidebar {
+  overflow-y: auto;
+}
+.fleet-page :is(button, a.button),
+.fleet-tour button {
+  min-height: 42px;
+}
+.fleet-page li {
+  overflow-wrap: anywhere;
+}
+.fleet-check input {
+  flex-shrink: 0;
+}
+.fleet-cal-form .calibration-reference input {
+  font-size: 1.15rem;
+}
+@media (max-width: 640px) {
+  .fleet-fields {
+    grid-template-columns: 1fr;
+  }
+  .fleet-tour {
+    bottom: 0.5rem;
+    right: 0.5rem;
+  }
+  .fleet-cal-form,
+  .fleet-pick {
+    padding: 1rem;
+  }
+  .fleet-line {
+    align-items: flex-start;
+  }
+  .fleet-tour button {
+    min-height: 42px;
+  }
+  .fleet-context-help {
+    margin: 0.2rem 0 0.6rem;
+  }
+}
+
+body:has([role="dialog"]) .fleet-tour {
+  display: none;
+}
+
+.fleet-target-layout {
+  display: grid;
+  gap: 1rem;
+  align-items: start;
+}
+.fleet-target-layout > .button {
+  justify-self: start;
+}
+.fleet-target-layout .fleet-pick details ul {
+  max-height: 16rem;
+  overflow: auto;
+}
+.fleet-target-layout .calibration-context {
+  margin-bottom: 0.45rem;
+}
+.fleet-target-layout .calibration-consent span {
+  overflow-wrap: anywhere;
+}
+@media (min-width: 1090px) {
+  .fleet-target-layout {
+    grid-template-columns: minmax(290px, 0.85fr) minmax(380px, 1.25fr);
+  }
+  .fleet-target-layout > .button {
+    grid-column: 1/-1;
+  }
+  .fleet-target-layout .fleet-line {
+    align-items: flex-start;
+  }
+  .fleet-target-layout .fleet-stats {
+    gap: 1rem;
+  }
+  .fleet-target-layout .fleet-cal-form {
+    min-width: 0;
+  }
+}
+
+.calibration-walkthrough { padding: 1rem 1.25rem; }
+.calibration-walkthrough h3 { display: flex; align-items: center; gap: .4rem; margin: 1rem 0 .4rem; }
+.calibration-walkthrough p { line-height: 1.6; }
+.walkthrough-icons { display: flex; gap: .5rem; }
+.walkthrough-icons span { color: var(--muted, #586a80); border: 1px solid #c4d1df; border-radius: 8px; padding: .55rem; display: grid; }
+.walkthrough-icons .current { color: #164f94; background: #e1efff; border-color: #7fa8d9; }
+.walkthrough-actions { display: flex; justify-content: space-between; padding: 0 1.25rem 1rem; }

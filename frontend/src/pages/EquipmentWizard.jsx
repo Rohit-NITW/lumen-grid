@@ -22,8 +22,8 @@ const empty = {
   name: "",
   kind: "Street",
   communication: "4G",
-  relay_count: 1,
-  ct_count: 1,
+  relay_count: "",
+  ct_count: "",
   capabilities: ["Current"],
   groups: [],
 };
@@ -78,12 +78,12 @@ export function EquipmentWizard({ catalog, done, onClose, initialLocation }) {
       if (
         !Number.isInteger(n) ||
         n < 1 ||
-        n > 64 ||
+        !form.relay_count ||
         !Number.isInteger(ct) ||
         ct < 0 ||
-        ct > 64
+        form.ct_count === ""
       )
-        throw Error("Choose 1–64 relays and 0–64 sensors.");
+        throw Error("Enter the verified numbers of relays and sensors.");
       update(
         "groups",
         Array.from(
@@ -93,7 +93,7 @@ export function EquipmentWizard({ catalog, done, onClose, initialLocation }) {
               name: "Relay " + (i + 1),
               count: 0,
               wattage: 30,
-              ct_key: i < ct ? "CT" + (i + 1) : "",
+              ct_key: "",
               bulbs: [],
             },
         ),
@@ -159,6 +159,7 @@ export function EquipmentWizard({ catalog, done, onClose, initialLocation }) {
       division_id: Number(form.division_id),
       ct_count: Number(form.ct_count),
       capabilities: form.capabilities,
+      supported_relay_count: Number(form.relay_count), supported_ct_count: Number(form.ct_count), capabilities_verified: true,
       relays: groups.map((g) => ({
         name: g.name,
         ct_key: g.ct_key || null,
@@ -430,9 +431,7 @@ export function EquipmentWizard({ catalog, done, onClose, initialLocation }) {
               mapping. Save this layout first. The gateway page shows the
               calibration options its firmware supports.
             </p>
-            {form.device_id === "LG001" && (
-              <Link to="/gateways/LG001">Open registered LG001 gateway</Link>
-            )}
+
           </>
         )}
         {step === 8 && (

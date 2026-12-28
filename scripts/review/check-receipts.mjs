@@ -50,6 +50,7 @@ for (const index of [0, 1]) {
       state,
       expectedMode: "TEST",
       groupVersion: before.group.version,
+      confirmAffected: true,
     }),
   });
   assert.equal(

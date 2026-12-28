@@ -1,3 +1,8 @@
+import { daylightFor, observedSwitchCount } from "../services/field-diagnostics.js";
+import { acquireRuntimeOwner } from "../services/runtime-owner.js";
+import { calibrationReminder, discoverController, rememberChannel, setDirectoryTransport } from "../services/controller-directory.js";
+import { select } from "../services/equipment.js";
+import { channelFeedback } from "../services/relay-feedback.js";
 import { physicalPermission } from "../../../stage2/Backend/commissioning.mjs";
 import { isAbsolute } from "node:path";
 import {
@@ -9,8 +14,8 @@ import { z } from "zod";
 import { authenticate } from "../middleware/auth.js";
 import { ApiError } from "../middleware/errors.js";
 import { Bulb, User } from "../models/index.js";
-import { hasPermission } from "../middleware/access.js";
-import { groupLoad } from "../services/fault-engine.js";
+import { hasPermission, permit } from "../middleware/access.js";
+import { measuredLoad } from "../services/circuit-estimate.js";
 import {
   controlGroupLock,
   readMaintenance,
@@ -25,19 +30,17 @@ import {
 } from "../../../stage2/Backend/coordinator.mjs";
 import { Storage, path } from "../../../stage2/Backend/storage.mjs";
 import { mountHistory } from "../../../stage2/Backend/history.mjs";
+import { synchronizeControllerRegistry } from "../services/controller-lifecycle.js";
 import { portalTransport } from "../../../stage2/Backend/transport.mjs";
 
-const defaultChannel = {
-  device: "LG001",
-  relay: "RLY1",
-  ct: "CT1",
-  automaticCommissioned: false,
-};
+// Historic deep links and stores use the first release's bundled deployment settings.
+import legacyChannel from "../../../stage2/Backend/legacy-channel.json" with {type:"json"};
 const actionSchemas = {
   start: z
     .object({
       mode: z.enum(["observed", "guided", "automatic"]),
       reviewAuto: z.literal(true).optional(),
+      operatorWizard: z.literal(true).optional(),
       reviewProfile: z.literal(true).optional(),
       confirmBench: z.literal(true).optional(),
       confirmAutomatic: z.literal(true).optional(),
@@ -63,6 +66,7 @@ const actionSchemas = {
         ])
         .optional(),
       reference: z.number().positive().finite().nullable().optional(),
+      referenceVoltage:z.number().positive().max(1000).finite().optional(),
     })
     .strict(),
   collect: z
@@ -73,21 +77,29 @@ const actionSchemas = {
     .strict(),
   capture: z
     .object({
-      normalSeconds: z.number().int().min(5).max(60),
+      normalSeconds: z.number().int().min(5).max(300),
       diagnosticSeconds: z.number().int().min(2).max(10),
       minutes: z.number().int().min(0).max(10),
     })
     .strict(),
   stop: z.object({}).strict(),
+  supervise: z.object({ sessionId: z.string().uuid() }).strict(),
   accept: z.object({ sessionId: z.string().uuid() }).strict(),
   discard: z.object({ sessionId: z.string().uuid() }).strict(),
-  restore: z.object({ version: z.string().min(1).max(128) }).strict(),
+  restore: z.object({
+    version: z.string().min(1).max(128),
+    expectedActiveVersion: z.string().min(1).max(128).nullable().optional(),
+    groupVersion: z.number().int().positive().optional(),
+  }).strict(),
   relay: z
     .object({
       state: z.enum(["ON", "OFF"]),
       expectedMode: z.enum(["TEST", "LIVE"]).optional(),
       groupVersion: z.number().int().positive().optional(),
       confirmAffected: z.literal(true).optional(),
+      bulbId: z.number().int().positive().optional(),
+      previousCommand: z.string().max(128).nullable().optional(),
+      gatewaySession: z.string().min(1).max(128).optional(),
       calibrationStep: z.literal(true).optional(),
     })
     .strict(),
@@ -142,6 +154,9 @@ async function inventory(hardware) {
       maintenanceLocked: maintenance.locked,
       groupVersion: group.version,
       ratedWatts: Number(group.installed_watts) || null,
+      supplyVoltage: group.supply_voltage == null ? null : Number(group.supply_voltage),
+      powerFactor: group.power_factor == null ? null : Number(group.power_factor),
+      voltageAt: group.electrical_configured_at ? Date.parse(group.electrical_configured_at) : null,
       tariff,
     },
   };
@@ -173,11 +188,12 @@ export function createStage2({
   io,
   operators,
   simulated = false,
-  hardware = defaultChannel,
-  base = "/LG001",
+  hardware = legacyChannel,
+  base = "/" + hardware.device,
   findChannel = () => inventory(hardware),
   commissioned = false,
   automaticCommissioned = false,
+  assertOwnership = () => {},
   approvedModerator = async (email, permission = "calibration") =>
     hasPermission(
       await User.findOne({
@@ -204,8 +220,10 @@ export function createStage2({
   });
   let mirroredVersion = null,
     energyHour = null,
-    energyRatio = null;
-  let leaseState = null,
+    energyRatio = null,
+    switchKey = null, switchCount = null;
+  // An expired remote lease releases itself. Only an active/recent local collection needs a transport update.
+  let leaseState = false,
     refreshLeaseAt = 0;
   const runLocked = (found, work) =>
     found.group ? controlGroupLock(found.group.id, work) : work(null);
@@ -213,7 +231,7 @@ export function createStage2({
     return !!(
       commissioned &&
       !simulated &&
-      found.group &&
+      found.group && !found.group.sensor_shared &&
       found.group.device_id === hardware.device &&
       found.group.relay_key === hardware.relay &&
       found.group.ct_key === hardware.ct &&
@@ -221,7 +239,7 @@ export function createStage2({
     );
   }
 
-  router.use(auth);
+  router.use(auth,permit("monitor"));
   router.use(base, async (req, res, next) => {
     res.set("Cache-Control", "private, no-store");
     const found = await findChannel();
@@ -234,6 +252,8 @@ export function createStage2({
       ...found.channel,
       automaticCommissioned: automaticCommissioned && commissionedFor(found),
     };
+    if (req.method !== "GET" && (found.group?.disabled_at || found.group?.registry_pending))
+      throw new ApiError(409,"This controller is disabled. Review its equipment settings.");
     req.found = found;
     req.channel = found.channel;
     req.bulb = found.bulb;
@@ -251,13 +271,125 @@ export function createStage2({
     }
     return null;
   }
+  function recordReceipt(key, status) {
+    if (status?.gateway.matched)
+      storage.run("UPDATE relay_history SET ack=?,ack_at=? WHERE channel=? AND command_id=? AND ack IS NULL",
+        status.ack.result, status.ack.acknowledgedAt, key, status.command.commandId);
+  }
+  router.get(base + "/control", async (req, res) => {
+    const key = path(req.channel);
+    const [status, operator] = await Promise.all([
+      io.status(req.channel).catch(() => null),
+      operatorUid(req.user, "switch").catch(() => null),
+    ]);
+    const gateway = status?.gateway ?? gatewayView(null, null, null, storage.now());
+    const simulation = simulated && gateway.mode === "TEST" && gateway.output === "DISABLED";
+    const physical = commissionedFor(req.found) && gateway.mode === "LIVE" && ["ON", "OFF"].includes(gateway.output);
+    const bulbs = req.found.bulbs || [req.bulb];
+    recordReceipt(key, status);
+    res.json({
+      channel: { device: hardware.device, relay: hardware.relay, ct: hardware.ct },
+      groupVersion: req.found.group?.version, bulbs, simulated,
+      simulationFault: simulated ? storage.one("SELECT fault FROM review_faults WHERE channel=?", key)?.fault || "normal" : null,
+      online: gateway.online, session: gateway.session, mode: gateway.mode,
+      canSwitch: !!operator && !req.found.group?.registry_pending && !req.found.group?.disabled_at && !req.found.group?.sensor_shared && gateway.online && (simulation || physical) && bulbs.length > 0,
+      assigned: !!operator, enabled: simulation || physical, locked: !!req.found.maintenance?.locked,
+      calibrating: storage.session(key)?.status === "running",
+      feedback: channelFeedback(storage, key, { ...status, gateway }, simulation),
+      history: storage.all("SELECT command_id,issued,actor,state,mode,ack,ack_at FROM relay_history WHERE channel=? ORDER BY issued DESC LIMIT 12", key),
+    });
+  });
+  function displaySession(session) {
+    if (simulated && session?.status === "cancelled" &&
+        session.message === "Stopped. Check physical relay output.")
+      return { ...session, message: "Calibration stopped. The virtual light has returned to normal control." };
+    return session;
+  }
+  function sensorProblem(k, gateway) {
+    if (!gateway?.online) return "Device offline. Reconnect the gateway and retry.";
+    if (gateway.pending) return "A switch request is still in progress.";
+    const latest = storage.one(
+      "SELECT t.time,c.boot,c.known,c.signal FROM telemetry t JOIN captures c USING(channel,id) WHERE channel=? ORDER BY t.time DESC,t.id DESC LIMIT 1", k,
+    );
+    if (!latest?.known || !latest.boot || !gateway.session?.startsWith(latest.boot + "-"))
+      return "The current sensor has not reported since the gateway restarted.";
+    const age = storage.now() - latest.time;
+    if (age < 0 || age > 90000) return "The current reading is out of date. Check the sensor and retry.";
+    const signal = latest.signal && JSON.parse(latest.signal);
+    if (!signal || signal.clipped || signal.unstable)
+      return "The sensor reading is unstable. Check the sensor and retry.";
+    return null;
+  }
+  async function automaticReady(found) {
+    return automaticCommissioned && commissionedFor(found) &&
+      !!(await io.automaticApproved?.(found.channel).catch(() => false));
+  }
+  // A narrow snapshot for the operator's wizard, independent of graph history and energy totals.
+  router.get(base + "/calibration", async (req, res) => {
+    const k = path(req.channel);
+    const [status, operator] = await Promise.all([
+      io.status(req.channel).catch(() => null),
+      operatorUid(req.user, "calibration").catch(() => null),
+    ]);
+    const gateway = status?.gateway;
+    const group = req.found.group;
+    const physical = commissionedFor(req.found) && gateway?.mode === "LIVE" && ["ON","OFF"].includes(gateway.output);
+    const automatic = physical && hasPermission(req.user, "switch") && await automaticReady(req.found);
+    const mode = simulated ? "simulation" : physical ? "live" : "observed";
+    const session = displaySession(storage.session(k));
+    const profile = storage.profile(k);
+    const activeVersion = storage.one("SELECT version FROM active WHERE channel=?", k)?.version ?? null;
+    // A later restore can change the active version while the operator is viewing a completed run.
+    const completedRun = session?.status === "complete" && session.id !== activeVersion
+      ? storage.one("SELECT body FROM profiles WHERE channel=? AND version=?", k, session.id)
+      : null;
+    const reason = (group?.disabled_at || group?.registry_pending) ? "This controller is disabled. Review its equipment settings." : group?.sensor_shared ? "This current sensor measures multiple relay circuits. Independent calibration requires a dedicated current sensor." :
+      storage.conflictingTarget(k, operator) ? "Stop your other calibration before starting this circuit." : sensorProblem(k, gateway) ||
+      (!operator ? "Your account needs permission to calibrate this light." :
+        req.found.maintenance?.locked ? "Maintenance is in progress on this circuit." :
+        (!group || !req.found.bulbs?.length) ? "Assign a light, relay and current sensor to this circuit." :
+        mode === "live" && !automatic ? "Automatic switching needs separate commissioning approval and switch permission." :
+        mode !== "live" && !(gateway.mode === "TEST" && gateway.output === "DISABLED") ?
+          "The gateway is not in the approved current-monitoring mode." : null);
+    res.json({
+      mode, reason, online: !!gateway?.online, automatic: simulated || automatic,
+      channel: hardware, group, bulbs: req.found.bulbs || [], session, profile, activeVersion,
+      completedProfile: completedRun ? JSON.parse(completedRun.body) : null,
+      lightState: gateway?.online ? channelFeedback(storage, k, status, simulated).observed : null,
+      owned: !!session && session.operator === operator, canCalibrate: !!operator,
+      ...calibrationReminder(profile?.completedAt),
+      canRestore: !!operator && !group?.sensor_shared && !req.found.maintenance?.locked,
+      versions: storage.all("SELECT version, json_extract(body,'$.completedAt') AS completedAt,json_extract(body,'$.referenceAmps') AS referenceAmps FROM profiles WHERE channel=? ORDER BY rowid DESC", k),
+    });
+  });
+  router.get(base + "/calibration/report", (req,res) => {
+    const k = path(req.channel);
+    const version = req.query.version ?? storage.one("SELECT version FROM active WHERE channel=?",k)?.version;
+    const profile = typeof version === "string" && storage.one("SELECT body FROM profiles WHERE channel=? AND version=?",k,version);
+    if (!profile) throw new ApiError(404,"There is no saved calibration report for this circuit and version.");
+    const body=JSON.parse(profile.body);
+    if(req.user.access_location_id && body.context?.locationId && Number(body.context.locationId)!==req.user.access_location_id)
+      throw new ApiError(404,"There is no saved calibration report for this circuit and version.");
+    res.attachment([hardware.device,hardware.relay,hardware.ct,version].join("-")+".json")
+      .json({channel:hardware,version,profile:body});
+  });
+  if (simulated) router.post(base + "/simulation/fault", async (req, res) => {
+    const { fault } = z.object({ fault: z.enum(["normal", "open", "stuck", "partial"]) }).strict().parse(req.body);
+    if (!(await operatorUid(req.user, "switch"))) throw new ApiError(403, "An authorized simulator operator is required.");
+    await coord.locked(req.channel, async () => {
+      const key = path(req.channel);
+      if (storage.session(key)?.status === "running") throw new ApiError(409, "Stop calibration before changing the simulated load.");
+      storage.run("INSERT OR REPLACE INTO review_faults VALUES(?,?)", key, fault);
+    });
+    res.sendStatus(204);
+  });
   router.get(base, async (req, res) => {
     const status = await io.status(req.channel).catch(() => null);
     const gateway =
       status?.gateway ?? gatewayView(null, null, null, storage.now());
     const { command, ack } = status ?? {};
     const canSwitch =
-      !!status && !!(await operatorUid(req.user, "switch").catch(() => null));
+      !!status && !req.found.group?.sensor_shared && !!(await operatorUid(req.user, "switch").catch(() => null));
     const canCalibrate =
       !!status &&
       !!(await operatorUid(req.user, "calibration").catch(() => null));
@@ -267,15 +399,12 @@ export function createStage2({
     const overview = storage.overview(path(req.channel));
     const group = req.found.group;
     const load = group
-      ? groupLoad(
-          group,
-          req.found.bulbs,
-          overview.rows[0]?.amps,
-          overview.profile,
-        )
+      ? measuredLoad(storage,path(req.channel),group,req.found.bulbs,status,overview.profile,req.found.maintenance?.locked)
       : null;
     res.json({
       ...overview,
+      session: displaySession(overview.session),
+      ownsCalibration: !!overview.session && overview.session.operator === operators.get(req.user.email.toLowerCase()),
       capture: {
         requested:
           (await io.captureRequest?.(req.channel).catch(() => null)) ?? null,
@@ -359,16 +488,18 @@ export function createStage2({
         "This operation requires a Firebase operator assignment for the selected controller.",
       );
     const response = await runLocked(req.found, async (tx) => {
+      assertOwnership();
       const group = req.found.group;
       const current = group
         ? (
             await pgRows(
-              "SELECT version,review_required FROM equipment_relays WHERE id=$1 FOR SHARE",
+              "SELECT r.version,r.review_required,c.disabled_at,c.archived_at,c.registry_pending FROM equipment_relays r JOIN equipment_controllers c ON c.id=r.controller_id WHERE r.id=$1 FOR SHARE OF r,c",
               [group.id],
               tx,
             )
           )[0]
         : null;
+      if (current?.disabled_at || current?.archived_at || current?.registry_pending) throw new ApiError(409,"This controller is disabled. Review its equipment settings.");
       const lock = group
         ? await readMaintenance(hardware.device, hardware.relay, tx)
         : { locked: false };
@@ -379,6 +510,8 @@ export function createStage2({
           (action === "relay" && body.state === "ON"))
       )
         throw new ApiError(409, "Maintenance lock is active.");
+      if (action === "capture" && storage.session(path(req.channel))?.status === "running")
+        throw new ApiError(409,"Stop calibration before changing sensor acquisition.");
       if (action === "capture") {
         if (!io.setCaptureRequest)
           throw new ApiError(
@@ -394,6 +527,21 @@ export function createStage2({
         return null;
       }
       const k = path(req.channel);
+      if (group && current?.version !== group.version && action !== "stop" && action !== "discard")
+        throw new ApiError(409, "The selected circuit changed. Refresh the equipment before continuing.");
+      if (storage.conflictingTarget(k, null) && ["start","relay","collect","capture","restore","accept"].includes(action))
+        throw new ApiError(409,"Another calibration is using this relay or current sensor.");
+      if(group?.sensor_shared && action === "relay") throw new ApiError(409,"This sensor spans several relays. Configure independent feedback before switching this circuit.");
+      if (group?.sensor_shared && ["start","collect","restore","accept"].includes(action))
+        throw new ApiError(409, "This current sensor measures multiple relay circuits. Independent calibration requires a dedicated current sensor.");
+      if (action === "restore") {
+        if(lock.locked) throw new ApiError(409,"Maintenance is in progress on this circuit.");
+        if(group && (body.groupVersion!==current?.version || body.expectedActiveVersion===undefined))
+          throw new ApiError(409,"Refresh the circuit and choose a saved version again.");
+        if(body.expectedActiveVersion!==undefined && body.expectedActiveVersion!==(storage.one("SELECT version FROM active WHERE channel=?",k)?.version??null))
+          throw new ApiError(409,"The active calibration changed. Refresh before restoring.");
+        if(storage.session(k)?.status==="review") throw new ApiError(409,"Save or discard the current calibration first.");
+      }
       if (action === "accept" || action === "discard") {
         await coord.locked(req.channel, async () => {
           storage.tx(() => {
@@ -407,7 +555,7 @@ export function createStage2({
                 409,
                 "This result is no longer awaiting review.",
               );
-            if (s.operator !== uid && action === "accept")
+            if (s.operator !== uid)
               throw new ApiError(
                 403,
                 "Only the operator who ran these cycles can accept the result.",
@@ -421,13 +569,7 @@ export function createStage2({
                   409,
                   "Group or maintenance settings changed. Discard and repeat the calibration.",
                 );
-              storage.run(
-                "INSERT INTO profiles VALUES(?,?,?)",
-                k,
-                s.id,
-                JSON.stringify(s.candidate),
-              );
-              storage.activate(k, s.id);
+              storage.commitProfile(k,s.id,s.candidate);
               s.status = "complete";
             } else s.status = "cancelled";
             delete s.candidate;
@@ -442,6 +584,7 @@ export function createStage2({
         body.confirmAffected === true &&
         body.groupVersion === current.version;
       if (action === "start") {
+        if (group && !req.found.bulbs?.length) throw new ApiError(409,"Assign a light to this circuit before calibrating.");
         if (body.reviewAuto && (!simulated || body.mode !== "observed"))
           throw new ApiError(
             400,
@@ -460,33 +603,50 @@ export function createStage2({
             "Relay switching requires a commissioned channel and confirmation of the affected group.",
           );
 
+        const { gateway } = await io.status(req.channel);
+        const unavailable = sensorProblem(k, gateway);
+        if (unavailable) throw new ApiError(409, unavailable);
         if (body.mode !== "observed") {
-          const { gateway } = await io.status(req.channel);
-          const latest = storage.one(
-            "SELECT t.time,c.boot,c.known,c.signal FROM telemetry t JOIN captures c USING(channel,id) WHERE channel=? ORDER BY t.time DESC,t.id DESC LIMIT 1",
-            k,
+          if (gateway.mode !== "LIVE" || !["ON", "OFF"].includes(gateway.output))
+            throw new ApiError(409, "The commissioned gateway has not confirmed its output.");
+          if (body.mode === "automatic" && !(await automaticReady(req.found)))
+            throw new ApiError(409, "Automatic switching is not approved for this circuit.");
+          const [delivery] = await pgRows(
+            "SELECT generation,receipt,program FROM automation_delivery WHERE group_id=$1", [group.id], tx,
           );
-          const signal = latest?.signal ? JSON.parse(latest.signal) : null;
-          const age = latest ? storage.now() - latest.time : Infinity;
-          if (
-            !gateway.online ||
-            gateway.mode !== "LIVE" ||
-            !latest?.known ||
-            !latest.boot ||
-            !gateway.session?.startsWith(latest.boot + "-") ||
-            age < 0 ||
-            age > 90000 ||
-            !signal ||
-            signal.clipped ||
-            signal.unstable
-          )
-            throw new ApiError(
-              409,
-              "A recent clean CT window from the current commissioned gateway session is required.",
-            );
+          if (delivery?.generation > 0 && (delivery.receipt?.result !== "STORED" ||
+              String(delivery.receipt?.generation) !== String(delivery.generation)))
+            throw new ApiError(409, "The gateway is updating its schedule. Retry after it confirms the update.");
+          // A gateway may execute its cached schedule without another backend write.
+          // Refuse LIVE cycles while that program can still affect the physical output.
+          if (delivery?.program?.mode === "LIVE" && Number(delivery.program.end) * 1000 >= storage.now())
+            throw new ApiError(409,"Pause the active hardware schedule and wait for its program to expire before calibrating this relay.");
           body.sampleSeconds ??= 60;
         }
+        if (body.operatorWizard) {
+          if (!group || !req.found.bulbs?.length || body.groupVersion !== current?.version ||
+              (req.found.bulbs.length > 1 && !body.confirmAffected))
+            throw new ApiError(409, "The connected lights changed. Review the circuit again.");
+          if (!(body.reference > 0)) throw new ApiError(400, "Enter the measured current first.");
+          // The server owns all capture timing, and the last accepted sample is an ON reading.
+          body.stabilizationSeconds = 5;
+          body.sampleSeconds = simulated ? 0 : 30;
+        }
+        body.supervised = body.mode === "automatic";
+        body.simulated = simulated;
         body.groupVersion = current?.version ?? null;
+        body.context = {
+          device: hardware.device, relay: hardware.relay, ct: hardware.ct,
+          organizationId: group?.organization_id ?? null, locationId: group?.location_id ?? null, divisionId: group?.division_id ?? null,
+          locationName: group?.location_name ?? null, divisionName: group?.division_name ?? null,
+          controllerName: group?.controller_name ?? null, controllerDisplayId:group?.controller_display_id ?? null,
+          referenceVoltage:body.referenceVoltage ?? null, voltageAt:body.referenceVoltage ? storage.now() : null,
+          voltageSource:body.referenceVoltage ? "manual" : null, tolerancePct:Number(group?.tolerance_pct ?? 15), relayName: group?.name ?? null,
+          controllerId: group?.controller_id ?? null, relayId: group?.id ?? null,
+          sensorId: group?.sensor_id ?? null, circuitId: group?.circuit_id ?? null,
+          hardwareConfigurationVersion: group?.configuration_version ?? null,
+          bulbs: (req.found.bulbs || []).map(({id,bulb_code,wattage,bulb_type}) => ({id,code:bulb_code,watts:wattage,type:bulb_type || null})),
+        };
         conversion(body, k, storage);
       }
       if (action === "relay") {
@@ -505,11 +665,23 @@ export function createStage2({
               409,
               "Complete or stop the active calibration before submitting a relay test.",
             );
-          const { health, gateway, command } = await io
+          const status = await io
             .status(req.channel)
             .catch(() => {
               throw new ApiError(503, "Gateway status is unavailable.");
             });
+          const { health, gateway, command } = status;
+          recordReceipt(k, status);
+          rememberChannel(req.channel, status, channelFeedback(storage,k,status,simulated));
+          const previous = command?.session === gateway.session && command?.mode === gateway.mode ? command.commandId : null;
+          if ((body.gatewaySession && body.gatewaySession !== gateway.session) ||
+              (body.previousCommand !== undefined && body.previousCommand !== previous))
+            throw new ApiError(409, "The device state changed. Check the switch and try again.");
+          if (body.bulbId != null && !req.found.bulbs?.some((b) => b.id === body.bulbId))
+            throw new ApiError(409, "This light is no longer assigned to this relay.");
+          if (group && (current?.version !== group.version || !req.found.bulbs.length ||
+              (req.found.bulbs.length > 1 && (!body.confirmAffected || body.groupVersion !== current.version))))
+            throw new ApiError(409, "Review the list of connected lights before switching this group.");
           if (
             !gateway.online ||
             (body.expectedMode && body.expectedMode !== gateway.mode) ||
@@ -540,8 +712,11 @@ export function createStage2({
               tx,
             );
           }
+          const recordIssue = (id) => storage.run(
+            "INSERT OR IGNORE INTO relay_history(channel,command_id,issued,actor,state,mode) VALUES(?,?,?,?,?,?)",
+            k, id, storage.now(), req.user.email, body.state, gateway.mode);
           const id = await io
-            .issue(req.channel, uid, health, command, body.state)
+            .issue(req.channel, uid, health, command, body.state, "manual", recordIssue)
             .catch((error) => {
               if (error.status) throw error;
               throw new ApiError(
@@ -549,6 +724,7 @@ export function createStage2({
                 "The gateway did not accept this TEST command. Refresh its heartbeat and operator assignment.",
               );
             });
+          recordIssue(id);
           return { id, mode: gateway.mode, guided };
         });
         return {
@@ -574,18 +750,26 @@ export function createStage2({
           "Calibration data is unavailable. Refresh the gateway and try again.",
         );
       });
-      if (action === "start" && body.reviewAuto && simulated) {
-        const active = storage.session(k);
-        storage.save(k, { ...active, reviewAuto: true });
+      if(group && action === "start"){
+        const started=storage.session(k);
+        await pgRows("UPDATE equipment_relays SET calibration_session=$2,calibration_until=$3 WHERE id=$1 RETURNING id",
+          [group.id,started.id,new Date(started.expires)],tx);
+      }
+      if(group && action === "stop") await pgRows("UPDATE equipment_relays SET calibration_session=NULL,calibration_until=NULL WHERE id=$1 RETURNING id",[group.id],tx);
+      if (action === "restore" && group) {
+        const saved = storage.profile(k);
+        await pgRows("UPDATE equipment_relays SET review_required=$2 WHERE id=$1 RETURNING id",
+          [group.id, saved?.groupVersion == null || saved.groupVersion !== current.version ||
+            saved.context?.hardwareConfigurationVersion !== group.configuration_version], tx);
       }
       return null;
     });
     if (response) return res.status(201).json(response);
     return res.sendStatus(204);
   });
-  async function tick() {
+  async function tick(schedules) {
     const found = await findChannel();
-    if (found) {
+    if (found && !found.group?.disabled_at && !found.group?.registry_pending) {
       const channel = {
           ...found.channel,
           automaticCommissioned:
@@ -593,15 +777,26 @@ export function createStage2({
         },
         k = path(channel);
       await runLocked(found, async (tx) => {
+        assertOwnership();
         if (found.group) {
           const lock = await readMaintenance(channel.device, channel.relay, tx);
           channel.maintenanceLocked = lock.locked;
+          if(found.group.sensor_shared) {
+            const current = storage.session(k);
+            if(current?.status==="running") storage.fail(k,current,"The sensor now measures more than one circuit. Review its mapping.");
+            return;
+          }
           const [membership] = await pgRows(
-            "SELECT version FROM equipment_relays WHERE id=$1 FOR SHARE",
+            "SELECT r.version,r.calibration_session,c.disabled_at,c.archived_at,c.registry_pending FROM equipment_relays r JOIN equipment_controllers c ON c.id=r.controller_id WHERE r.id=$1 FOR SHARE OF r,c",
             [found.group.id],
             tx,
           );
-          channel.groupVersion = membership?.version;
+          if (!membership || membership.disabled_at || membership.archived_at || membership.registry_pending || membership.version !== found.group.version) return;
+          channel.groupVersion = membership.version;
+          const active=storage.session(k);
+          if(active?.status==="running" && active.id!==membership.calibration_session) {
+            storage.fail(k,active,"The hardware reservation changed. Review the circuit and start again.");
+          }
         }
         try {
           await coord.sync(channel);
@@ -621,6 +816,8 @@ export function createStage2({
           );
         }
         const s = storage.session(k);
+        if(found.group && s?.status!=="running")
+          await pgRows("UPDATE equipment_relays SET calibration_session=NULL,calibration_until=NULL WHERE id=$1 AND calibration_session IS NOT NULL RETURNING id",[found.group.id],tx);
         if (io.calibrationReporting) {
           const running = !!(s?.status === "running" && s.sampleMs > 0);
           if (
@@ -671,6 +868,7 @@ export function createStage2({
         if (
           found.group &&
           s?.status === "complete" &&
+          storage.one("SELECT version FROM active WHERE channel=?",k)?.version === s.id &&
           s.groupVersion != null &&
           found.group.review_required
         )
@@ -680,14 +878,17 @@ export function createStage2({
             tx,
           );
       });
-      if (found.group) {
-        const seen = storage.overview(k),
-          status = await io
-            .status(channel)
+      if (found.group && !found.group.sensor_shared) {
+        const sample = storage.latestObservation(k),
+          profile = storage.profile(k),
+          status = await (io.monitorStatus || io.status)(channel)
             .catch(() => ({ gateway: { online: false } }));
+        recordReceipt(k, status);
+        const load = measuredLoad(storage,k,found.group,found.bulbs,status,profile,channel.maintenanceLocked);
+        rememberChannel(channel, status, {...channelFeedback(storage,k,status,simulated,sample), load});
         const { effectiveAutomation } =
           await import("../services/automation.js");
-        const desired = await effectiveAutomation(found.group.id).catch(
+        const desired = await effectiveAutomation(found.group.id,storage.now(),schedules).catch(
           () => null,
         );
         const now = storage.now();
@@ -733,23 +934,34 @@ export function createStage2({
                 (history.reduce((sum, v) => sum + v.kwh, 0) / history.length)
               : null;
         }
+        const currentSession=storage.session(k);
+        const observationKey=[sample?.id,Math.floor(now/60000),currentSession?.status,currentSession?.finishedAt].join("/");
+        if(switchKey!==observationKey){
+          switchCount=observedSwitchCount(storage,k,now,simulated,currentSession);
+          switchKey=observationKey;
+        }
+        const daylight=["ON","OFF"].includes(desired) && sample?.timeKnown ? await daylightFor(found.group.location_id,sample.time,now) : null;
+        const modelOutput=simulated && sample ? storage.one("SELECT intended FROM circuit_meter_samples WHERE channel=? AND id=?",k,sample.id)?.intended : null;
         await recordFaults(found.group, found.bulbs, {
-          profile: seen.profile,
+          profile, load,
           gateway: status.gateway,
-          sample: seen.rows[0],
-          signal: seen.raw || {},
-          session: seen.session,
+          sample: modelOutput ? {...sample,output:modelOutput} : sample,
+          signal: sample?.signal || {},
+          session: storage.session(k),
           now,
           maintenance: channel.maintenanceLocked,
           expectedOperation: desired,
-          diagnostics: { restartCount, syncAge, energyRatio },
+          diagnostics: { restartCount, syncAge, energyRatio, switchCount, daylight, signalDbm:status.health?.details?.signalDbm,
+            contactor:status.health?.details?.contactorState, heartbeat:status.health?.lastSeen,
+            contactorExpected:simulated && Math.abs(Number(status.health?.lastSeen)-Number(sample?.time))<=30000 ? modelOutput : status.health?.output,
+            reportSeconds:status.health?.capture?.effectiveSeconds },
         });
         const version = storage.one(
           "SELECT version FROM active WHERE channel=?",
           k,
         )?.version;
         if (version && mirroredVersion !== version && io.publishProfile) {
-          await io.publishProfile(channel, version, seen.profile);
+          await io.publishProfile(channel, version, profile);
           mirroredVersion = version;
         }
       }
@@ -759,103 +971,121 @@ export function createStage2({
   return { router, tick };
 }
 
-export function parseExtraChannels(raw) {
-  const key = z.string().regex(/^[A-Za-z0-9_-]{1,48}$/);
-  const additional = z
-    .array(
-      z
-        .object({
-          device: key,
-          relay: key,
-          ct: key,
-          commissioned: z.boolean().optional(),
-        })
-        .strict(),
-    )
-    .max(100)
-    .parse(JSON.parse(raw || "[]"));
-  const pairs = new Set([defaultChannel.device + "/" + defaultChannel.relay]);
-  const sensors = new Set([defaultChannel.device + "/" + defaultChannel.ct]);
-  for (const { device, relay, ct } of additional) {
-    if (pairs.has(device + "/" + relay) || sensors.has(device + "/" + ct))
-      throw Error("A relay or CT was assigned twice on the same controller.");
-    pairs.add(device + "/" + relay);
-    sensors.add(device + "/" + ct);
+const channelSpec = z.object({
+  device: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), relay:z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+  ct:z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), commissioned:z.boolean().optional(),
+}).strict();
+function channelsFrom(raw, initial) {
+  const inputs = z.array(channelSpec).parse(JSON.parse(raw || "[]"));
+  const seen = new Set(initial.map(c=>c.device+"/"+c.relay));
+  for(const {device,relay} of inputs) {
+    const address = device+"/"+relay;
+    if(seen.has(address)) throw Error("A relay was assigned twice on the same controller.");
+    seen.add(address);
   }
-  return additional;
+  return inputs;
 }
-export function openStage2(env) {
+export const parseExtraChannels = raw => channelsFrom(raw,[legacyChannel]);
+export function configuredChannels(env) {
+  return env.STAGE2_CHANNELS ? channelsFrom(env.STAGE2_CHANNELS,[]) : [legacyChannel,...parseExtraChannels(env.STAGE2_EXTRA_CHANNELS)];
+}
+export async function openStage2(env) {
   if (!env.STAGE2_STORE_PATH || !isAbsolute(env.STAGE2_STORE_PATH))
     throw Error("Set STAGE2_STORE_PATH to a persistent SQLite file");
   const operators = operatorMapping(env.STAGE2_OPERATOR_UIDS);
-  const io = portalTransport(env);
-  const storage = new Storage(env.STAGE2_STORE_PATH);
-  setStage2Storage(storage);
+  const configured = configuredChannels(env);
   const simulated = localStage2Review(env);
-  const additional = parseExtraChannels(env.STAGE2_EXTRA_CHANNELS);
-  const channels = [defaultChannel, ...additional];
-  const router = Router({ caseSensitive: true });
-  const tasks = channels.map((hardware, index) => {
-    const base = index ? "/channels/" + path(hardware) : "/LG001";
-    const runtime = createStage2({
-      storage,
-      io,
-      operators,
-      hardware,
-      base,
-      simulated,
-      commissioned:
-        !simulated &&
-        physicalPermission(env, hardware) &&
-        (!index || hardware.commissioned === true),
-      automaticCommissioned: physicalPermission(env, hardware, "automatic"),
-    });
-    router.use(runtime.router);
-    return runtime.tick;
-  });
-  async function tick() {
-    for (const [index, sync] of tasks.entries()) {
-      try {
-        await sync();
-      } catch (error) {
-        console.error(
-          "Channel sync failed",
-          path(channels[index]),
-          error.code || error.name,
-        );
-      }
-    }
+  const owner = await acquireRuntimeOwner();
+  let io,storage;
+  try {
+    io=portalTransport(env);
+    storage=new Storage(env.STAGE2_STORE_PATH, Date.now, { source: simulated ? "simulation" : "physical" });
+  } catch(error) {
+    await io?.close?.();await owner.close();throw error;
   }
-  let timer,
-    job,
-    closed = false;
+  storage.assertOwnership=owner.assert;
+  for(const action of ["issue","setCaptureRequest","publishProfile","calibrationReporting","ack"]){
+    const send=io[action];
+    if(send) io[action]=(...args)=>{owner.assert();return send.apply(io,args);};
+  }
+  setStage2Storage(storage);
+  setDirectoryTransport(io);
+  const runtime = new Map();
+  function channelRuntime(c) {
+    const k = path(c);
+    if (!runtime.has(k)) {
+      const hardware = {device:c.device,relay:c.relay,ct:c.ct};
+      // Only server-owned configuration and commissioning can authorize physical output.
+      const allow = configured.find(grant=>path(grant)===k);
+      const legacyInstall = !env.STAGE2_CHANNELS && k===path(legacyChannel);
+      runtime.set(k,createStage2({
+        storage,io,operators,hardware,base:"",simulated,assertOwnership:owner.assert,
+        commissioned: !simulated && physicalPermission(env,hardware) && (legacyInstall || allow?.commissioned===true),
+        automaticCommissioned:physicalPermission(env,hardware,"automatic"),
+      }));
+    }
+    return runtime.get(k);
+  }
+  const router = Router({caseSensitive:true});
+  router.use("/channels/:device/:relay/:ct", authenticate,async(req,res,next)=>{
+    const hardware=channelSpec.parse(req.params);
+    if (!runtime.has(path(hardware)) && !(await inventory(hardware))) throw new ApiError(404,"No matching controller, relay and current sensor mapping.");
+    channelRuntime(hardware).router(req,res,next);
+  });
+  if(configured.some(c=>path(c)===path(legacyChannel)))
+    router.use("/"+legacyChannel.device,(req,res,next)=>channelRuntime(legacyChannel).router(req,res,next));
+  let channels = configured.map(({device,relay,ct})=>({device,relay,ct}));
+  let discoverAt = 0;
+  async function tick() {
+    if(await owner.recover()) {
+      // A lost coordination connection invalidates any worker's in-flight electrical intent.
+      for(const {channel,session} of storage.activeTargets())
+        storage.fail(channel,session,"The database connection changed. Review the reported light state before starting again.");
+    }
+    owner.assert();
+    if(Date.now()>=discoverAt) {
+      discoverAt = Date.now()+60000;
+      try {
+        await synchronizeControllerRegistry();
+        const devices = await io.registeredDevices();
+        for(const device of devices) {
+          try { await discoverController(device); }
+          catch(e) { console.warn("Controller capabilities need review",device,e.code||e.name); }
+        }
+      } catch(e) { console.warn("Controller discovery unavailable",e.code||e.name); }
+    }
+    const assigned=await select(`SELECT c.device_id AS device,r.relay_key AS relay,r.ct_key AS ct FROM equipment_relays r
+      JOIN equipment_controllers c ON c.id=r.controller_id WHERE c.archived_at IS NULL AND c.disabled_at IS NULL AND NOT c.registry_pending AND r.ct_key IS NOT NULL ORDER BY c.id,r.id`);
+    channels=assigned;
+    const active=new Set(assigned.map(path));
+    for (const previous of runtime.keys()) if(!active.has(previous)){
+      const old=storage.session(previous);
+      if(old?.status==="running") storage.fail(previous,old,"Controller or sensor mapping changed. Review the circuit and start again.");
+      const [device,relay,ct]=previous.split("/");
+      io.dropChannel?.({device,relay,ct});
+      runtime.delete(previous);
+    }
+    // Reuse the two fleet directory queries for this monitoring sweep. Command and schedule publication still recheck their grants.
+    const {automationSnapshot}=await import("../services/automation.js");
+    const schedules=await automationSnapshot().catch(()=>({groups:[],byGroup:new Map(),saved:new Map()}));
+    // Bounded batches keep slow or disconnected devices independent.
+    for(let i=0;i<assigned.length;i+=6)
+      await Promise.all(assigned.slice(i,i+6).map(async c=>{
+        try { await channelRuntime(c).tick(schedules); }
+        catch(e) { console.error("Channel sync failed",path(c),e.code||e.name); }
+      }));
+  }
+  let timer,job,closed=false;
   function start() {
-    if (closed || job || timer) return;
-    job = tick()
-      .catch((error) =>
-        console.error("LG001 sync failed", error.code || error.name),
-      )
-      .finally(() => {
-        job = null;
-        if (!closed)
-          timer = setTimeout(() => {
-            timer = null;
-            start();
-          }, 5000);
-      });
+    if(closed||job||timer) return;
+    job=tick().catch(e=>console.warn("Controller sync will retry",e.code||e.name)).finally(()=>{
+      job=null;
+      if(!closed) timer=setTimeout(()=>{timer=null;start();},5000);
+    });
   }
   async function stop() {
-    closed = true;
-    clearTimeout(timer);
-    await job;
-    await io.close?.();
-    setStage2Storage(null);
-    storage.close();
+    closed=true; clearTimeout(timer); await job; await io.close?.();
+    setDirectoryTransport(null); setStage2Storage(null); storage.close(); await owner.close();
   }
-  return {
-    router,
-    start,
-    stop,
-    channels: channels.map(({ device, relay, ct }) => ({ device, relay, ct })),
-  };
+  return {router,start,stop,get channels(){return channels;}};
 }

@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, renameSync } from "node:fs";
+import { writeFileSync, renameSync } from "node:fs";
 // Local review only. All network destinations below are loopback. The virtual relay always reports DISABLED.
 import { setTimeout as delay } from "node:timers/promises";
 import { randomBytes } from "node:crypto";
@@ -20,24 +20,45 @@ if (
     resolve(".data/platform-review/waveforms.sqlite")
 )
   throw Error("Review environment required");
+import {packReviewWaveform} from "../../stage2/Backend/review-waveform.mjs";
 import { Storage, path } from "../../stage2/Backend/storage.mjs";
-import { calibrate } from "../../stage2/Backend/signal.mjs";
-import { fleet, channelName } from "./fleet.mjs";
+import { calibrate, waveform } from "../../stage2/Backend/signal.mjs";
+import { fleet, channelName, capabilities } from "./fleet.mjs";
+import { seedReviewArchive } from "./archive.mjs";
+import { watchReviewValue } from "./firebase-stream.mjs";
+import { meterObservation } from "../../stage2/Backend/circuit-meter.mjs";
+import {readReceiverState,writeReceiverState,storeReceiverProgram} from "./virtual-program.mjs";
 import { virtualLampState } from "./virtual-load.mjs";
 
 const project = "demo-candela-platform";
 const fixture = fleet.find(
-  (c) => channelName(c) === (process.argv[2] || "LG001/RLY1/CT1"),
+  (c) => channelName(c) === (new URL(import.meta.url).searchParams.get("channel") || process.argv[2] || channelName(fleet[0])),
 );
 if (!fixture) throw Error("Unrecognized demo channel");
 const device = {
   device: fixture.device,
   relay: fixture.relay,
   ct: fixture.ct,
-  ratedWatts: 30 * fixture.count,
+  ratedWatts: (fixture.watts || 30) * fixture.count,
   tariff: 8,
 };
-const primary = device.device === "LG001";
+const legacyDevice = fleet.find((c) => c.legacyFeed)?.device;
+const { Pool } = fromBackend("pg");
+const pg = new Pool({connectionString: expectedDb, max: 1, connectionTimeoutMillis: 2000, idleTimeoutMillis: 30000, statement_timeout: 2000});
+pg.on("error", e => console.warn("Simulated load connection:", e.message));
+const referenceWatts = (fixture.referenceBulbs || fixture.count) * (fixture.watts || 30);
+async function installedLoad() {
+  const result = await pg.query(
+    `SELECT t.installed_watts,t.bulb_count,r.ct_key,
+      (SELECT count(*)::integer FROM equipment_relays peers WHERE peers.controller_id=c.id AND peers.ct_key=r.ct_key) AS assignments
+     FROM equipment_relays r JOIN equipment_controllers c ON c.id=r.controller_id
+     JOIN equipment_group_totals t ON t.group_id=r.id WHERE c.device_id=$1 AND r.relay_key=$2 AND c.archived_at IS NULL`,
+    [device.device, device.relay],
+  );
+  const group = result.rows[0];
+  if (!group || group.ct_key !== device.ct || group.assignments !== 1) return null;
+  return {watts:Number(group.installed_watts),count:Number(group.bulb_count)};
+}
 const channel = path(device),
   pair = device.device + "/" + device.relay,
   base = "relayStage1/" + pair,
@@ -53,34 +74,46 @@ async function identity(email, password) {
   const call = async (method) =>
     fetch(authEndpoint + method + "?key=review", {
       method: "POST",
+      signal: AbortSignal.timeout(4500),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password, returnSecureToken: true }),
     });
   let r = await call("signInWithPassword");
   if (!r.ok) {
+    const reason = (await r.json()).error?.message;
+    if (!["EMAIL_NOT_FOUND", "INVALID_LOGIN_CREDENTIALS"].includes(reason))
+      throw Error("Emulator sign-in unavailable: " + r.status);
     r = await call("signUp");
     if (!r.ok) throw Error("Emulator sign-in failed: " + r.status);
   }
   return r.json();
 }
-async function rtdb(key, token, method = "GET", value) {
+function localUrl(key) {
   const url = new URL("http://127.0.0.1:9101/" + key + ".json");
   url.searchParams.set("ns", project);
+  return url;
+}
+async function rtdb(key, token, method = "GET", value) {
+  const url = localUrl(key);
   const headers = { "Content-Type": "application/json" };
   if (token === "owner") headers.Authorization = "Bearer owner";
   else url.searchParams.set("auth", token);
   const response = await fetch(url, {
     method,
+    signal: AbortSignal.timeout(4500),
     headers,
     body: value === undefined ? undefined : JSON.stringify(value),
   });
-  if (!response.ok)
-    throw Error(method + " " + key + " returned " + response.status);
+  if (!response.ok) {
+    const error = Error(method + " " + key + " returned " + response.status);
+    error.status = response.status;
+    throw error;
+  }
   return response.json();
 }
-function frame(id, seq, time, on) {
+function frame(id, seq, time, on, ratio = 1) {
   const amp = on
-    ? 36 + 0.6 * Math.sin(seq / 7)
+    ? (36 + 0.6 * Math.sin(seq / 7)) * ratio
     : 2.5 + 0.14 * Math.sin(seq / 6);
   return {
     deviceId: device.device,
@@ -97,18 +130,18 @@ function frame(id, seq, time, on) {
     sampleCount: 400,
     sampleRateHz: 2000,
     samples: Array.from({ length: 400 }, (_, i) =>
-      Math.round(
+      Math.min(4095, Math.max(0, Math.round(
         2048 +
           amp *
             (Math.sin((Math.PI * i) / 20) +
               0.12 * Math.sin((3 * Math.PI * i) / 20)) +
           0.6 * Math.cos(i * 0.29 + seq),
-      ),
+      ))),
     ),
   };
 }
 let backendTime = Date.now();
-const storage = new Storage(process.env.STAGE2_STORE_PATH, () => backendTime);
+const storage = new Storage(process.env.STAGE2_STORE_PATH, () => backendTime, { source: "simulation", recover: false });
 storage.db.exec("PRAGMA busy_timeout=10000");
 function seedHistory() {
   const seedBoot = "00000001-ae001001";
@@ -136,7 +169,7 @@ function seedHistory() {
           ...calibrate(
             [1.85, 1.79, 1.87],
             [25.4, 25.8, 25.7],
-            fixture.count * (index === 0 ? 0.143 : 0.146),
+            (referenceWatts / 30) * (index === 0 ? 0.143 : 0.146),
           ),
           source: "synthetic-review-fixture",
           fixture: true,
@@ -163,54 +196,9 @@ function seedHistory() {
       (cycle + fleet.indexOf(fixture)) % 4 !== 1,
     );
     b.uptimeMs = seq * 30000;
-    storage.ingest(device, b);
+    storage.ingest({ ...device, ratedWatts: referenceWatts }, b);
   }
   console.log("Seeded 720 synthetic frames and two review reference profiles.");
-}
-// Short measured windows on each demo day make the data-coverage gaps visible in reports.
-function seedDailyHistory() {
-  const id = "00000001-ae002030",
-    version = "review-reference-2026-01";
-  const anchor = storage.one(
-    "SELECT min(time) AS time FROM telemetry WHERE channel=? AND id LIKE ?",
-    channel,
-    "00000001-ae001001-%",
-  ).time;
-  if (!anchor) return;
-  const first = anchor - 30 * 86400000;
-  if (
-    !storage.one(
-      "SELECT 1 AS present FROM profile_changes WHERE channel=? AND version=? AND changed=?",
-      channel,
-      version,
-      first - 1000,
-    )
-  ) {
-    storage.run(
-      "INSERT INTO profile_changes(channel,changed,version) VALUES(?,?,?)",
-      channel,
-      first - 1000,
-      version,
-    );
-  }
-  for (let day = 0; day < 30; day++) {
-    for (let n = 0; n < 15; n++) {
-      const seq = 1 + day * 15 + n,
-        at = first + day * 86400000 + n * 60000;
-      const batchId = id + "-" + seq.toString(16).padStart(8, "0");
-      if (
-        storage.one(
-          "SELECT 1 FROM captures WHERE channel=? AND id=?",
-          channel,
-          batchId,
-        )
-      )
-        continue;
-      const sample = frame(id, seq, at, n < 6 + (day % 7));
-      sample.uptimeMs = at - first;
-      storage.ingest(device, sample);
-    }
-  }
 }
 const accounts = getAuth(initializeApp({ projectId: project }));
 const moderatorUid = "candela-review-moderator";
@@ -226,28 +214,35 @@ async function ensureOperator() {
     });
   }
 }
-let gateway,
-  uid,
-  lastLogin = 0;
+let gateway, lastLogin = 0;
+let streams = {};
+const controllerLeader = fleet.find(c => c.device === device.device) === fixture;
 async function signIn() {
-  await ensureOperator();
+  if (fixture.legacyFeed && !lastLogin) await ensureOperator();
   gateway = await identity(
-    primary
-      ? "gateway@candela.example"
-      : "gateway-" + device.device.toLowerCase() + "@candela.example",
+    device.device === legacyDevice ? "gateway@candela.example" : "gateway-" + device.device.toLowerCase() + "@candela.example",
     "ReviewDevice-Only!2026",
   );
-  uid = gateway.localId;
-  await rtdb("gatewayRegistry/" + device.device, "owner", "PUT", {
-    enabled: true,
-    writerUid: uid,
-  });
-  await rtdb(
-    "relayOperators/" + device.device + "/" + moderatorUid,
-    "owner",
-    "PUT",
-    true,
-  );
+  if (controllerLeader) {
+    const registryKey = "gatewayRegistry/" + device.device;
+    const registered = await rtdb(registryKey,"owner");
+    if (!registered || registered.writerUid !== gateway.localId)
+      await rtdb(registryKey,"owner","PATCH",{enabled:true,writerUid:gateway.localId});
+    const operatorKey = "relayOperators/" + device.device + "/" + moderatorUid;
+    if (await rtdb(operatorKey,"owner") !== true) await rtdb(operatorKey,"owner","PUT",true);
+    const record = capabilities.get(device.device);
+    const capabilitiesKey = "gatewayCapabilities/" + device.device;
+    const prior = await rtdb(capabilitiesKey,"owner");
+    if (prior?.hardwareModel !== record.hardwareModel ||
+        JSON.stringify(prior.relayKeys) !== JSON.stringify(record.relayKeys) ||
+        JSON.stringify(prior.ctKeys) !== JSON.stringify(record.ctKeys))
+      await rtdb(capabilitiesKey,gateway.idToken,"PUT",record);
+  }
+  for (const stream of Object.values(streams)) stream.stop();
+  streams = Object.fromEntries(Object.entries({
+    settings:"stage2Capture/" + channel, command:base + "/command",
+    generation:"automationPrograms/" + pair + "/generation", receipt:receipts,
+  }).map(([key, address]) => [key,watchReviewValue(localUrl(address),gateway.idToken)]));
   lastLogin = Date.now();
 }
 async function seedLegacy() {
@@ -293,12 +288,12 @@ async function seedLegacy() {
       current: 0,
     };
   }
-  await rtdb("devices/LG001/readings", "owner", "PATCH", updates);
+  await rtdb("devices/" + device.device + "/readings", "owner", "PATCH", updates);
 }
 // Model a single TEST receiver. Atomic local storage precedes the Firebase receipt.
 const planFile = resolve(
   process.env.REVIEW_DATA,
-  primary
+  fixture.legacyFeed
     ? "virtual-lg001-program.json"
     : "virtual-" + device.device + "-" + device.relay + "-program.json",
 );
@@ -306,59 +301,14 @@ const manualFile = resolve(
   process.env.REVIEW_DATA,
   "virtual-" + device.device + "-" + device.relay + "-lamp.json",
 );
-function readLocal(file) {
-  try {
-    return JSON.parse(readFileSync(file, "utf8"));
-  } catch (e) {
-    if (e.code === "ENOENT") return null;
-    throw e;
-  }
-}
-let virtualProgram = readLocal(planFile),
-  manualLamp = readLocal(manualFile),
-  receiptGeneration = 0;
-function acceptsProgram(p, now) {
-  return (
-    p?.schema === 1 &&
-    p.mode === "TEST" &&
-    p.deviceId === device.device &&
-    p.relayId === device.relay &&
-    Number.isSafeInteger(p.generation) &&
-    p.generation > 0 &&
-    (!virtualProgram || p.generation >= virtualProgram.generation) &&
-    p.start <= now &&
-    p.end > now &&
-    p.end - p.start <= 8 * 86400 &&
-    Number.isSafeInteger(p.count) &&
-    p.count >= 0 &&
-    p.count <= 120 &&
-    typeof p.locked === "boolean" &&
-    (!p.locked || p.count === 0) &&
-    (p.spans || []).length === p.count &&
-    (p.spans || []).every(
-      ([a, b], i, s) =>
-        Number.isInteger(a) &&
-        Number.isInteger(b) &&
-        a < b &&
-        a >= p.start &&
-        b <= p.end &&
-        (!i || a >= s[i - 1][1]),
-    )
-  );
-}
+const heldFile=resolve(process.env.REVIEW_DATA,"virtual-"+device.device+"-"+device.relay+"-last-load.json");
+let virtualProgram=readReceiverState(planFile),manualLamp=readReceiverState(manualFile),
+  heldLamp=readReceiverState(heldFile)?.on ?? false, receiptGeneration=0;
 async function syncVirtualProgram(token, now) {
-  const g = await rtdb("automationPrograms/" + pair + "/generation", token);
+  const g = streams.generation.value;
   if (!g || g === receiptGeneration) return;
   const p = await rtdb("automationPrograms/" + pair, token);
-  if (!acceptsProgram(p, now / 1000)) return;
-  if (
-    virtualProgram &&
-    p.generation === virtualProgram.generation &&
-    JSON.stringify(p) !== JSON.stringify(virtualProgram)
-  )
-    throw Error("Conflicting stored schedule generation");
-  writeFileSync(planFile + ".tmp", JSON.stringify(p), { mode: 0o600 });
-  renameSync(planFile + ".tmp", planFile);
+  if(!storeReceiverProgram(planFile,p,virtualProgram,device,now))return;
   virtualProgram = p;
   await rtdb("automationReceipts/" + pair, token, "PUT", {
     deviceId: p.deviceId,
@@ -381,14 +331,15 @@ async function start() {
     }
   }
   seedHistory();
-  seedDailyHistory();
+  seedReviewArchive(storage, { ...device, ratedWatts: referenceWatts }, fleet.indexOf(fixture));
   backendTime = Date.now();
-  if (primary) await seedLegacy();
+  if (fixture.legacyFeed) await seedLegacy();
   const existing = await rtdb(source, "owner");
   let pending = existing?.bootId ? existing : null,
     nextTime = 0,
+    retryUploadAt = 0,
     seq = 0,
-    effectiveSeconds = 8,
+    effectiveSeconds = 45,
     lastHeartbeat = 0,
     lastCommand = null;
   console.log(
@@ -396,24 +347,23 @@ async function start() {
       channel +
       " running in TEST with output DISABLED. Waveforms and amperes are synthetic.",
   );
+  let failures = 0, collecting = false, auxiliaryFeedback;
   for (;;) {
     try {
       const now = Date.now();
       backendTime = now;
       if (now - lastLogin > 45 * 60000) await signIn();
-      if (now - lastHeartbeat >= 5000) {
-        const settings = await rtdb(
-          "stage2Capture/" + channel,
-          gateway.idToken,
-        );
-        const normalSeconds = settings?.normalSeconds ?? 8;
-        const interval =
-          settings?.expiresAt > now
-            ? settings.diagnosticSeconds
-            : normalSeconds;
-        if (interval !== effectiveSeconds)
-          nextTime = Math.min(nextTime, now + interval * 1000);
-        effectiveSeconds = interval;
+      const calibration = storage.session(channel);
+      const running = calibration?.status === "running";
+      if (running && !collecting) nextTime = 0;
+      collecting = running;
+      const settings = streams.settings.value;
+      const normalSeconds = settings?.normalSeconds ?? 45;
+      const configured = settings?.expiresAt > now ? settings.diagnosticSeconds : normalSeconds;
+      const interval = collecting ? Math.min(configured,5) : configured;
+      if (interval !== effectiveSeconds) nextTime = Math.min(nextTime, now + interval*1000);
+      effectiveSeconds = interval;
+      if (now - lastHeartbeat >= 10000) {
         const capture = {
           version: settings?.version ?? 0,
           normalSeconds,
@@ -427,9 +377,11 @@ async function start() {
           output: "DISABLED",
           session,
           lastSeen: timeValue,
-          heartbeatMs: 5000,
+          heartbeatMs: 10000,
           commandTimeoutMs: 20000,
           capture,
+          details: {uptimeSeconds:Math.floor((now-epoch)/1000),firmwareVersion:"LumenGrid simulator 2.1",
+            hardwareVersion:"Virtual CT controller",resetReason:"Simulator start",watchdogResets:0,signalDbm:-75,...(auxiliaryFeedback ? {contactorState:auxiliaryFeedback}: {})},
         });
         lastHeartbeat = now;
       }
@@ -439,7 +391,7 @@ async function start() {
       } catch (e) {
         console.warn("Review schedule retry:", e.message);
       }
-      const cmd = await rtdb(base + "/command", gateway.idToken);
+      const cmd = streams.command.value;
       if (
         cmd?.session === session &&
         cmd.mode === "TEST" &&
@@ -482,49 +434,74 @@ async function start() {
         lastCommand = cmd.commandId;
       }
       if (pending) {
-        const ack = await rtdb(receipts, gateway.idToken);
+        const ack = streams.receipt.value;
         if (ack?.batchId === pending.batchId) {
           pending = null;
-        } else if (pending.bootId === boot) {
-          await rtdb(source, gateway.idToken, "PUT", pending);
+        } else if (now >= retryUploadAt) {
+          // A lost ACK is common during a restart. Avoid revalidating 400 samples
+          // every second while the existing upload is already at the receiver.
+          retryUploadAt = now + 15000;
+          const uploadedId = await rtdb(source + "/batchId", "owner");
+          if (uploadedId !== pending.batchId)
+            await rtdb(source, gateway.idToken, "PUT", pending);
         }
       }
       if (!pending && now >= nextTime) {
         const capturedAt = Date.now();
-        const on = virtualLampState({
-          calibration: storage.session(channel),
+        const intended = virtualLampState({
+          calibration,
           program: virtualProgram,
           manual: manualLamp,
           now: capturedAt,
+          lastKnown:heldLamp,
           background:
             (Math.floor((capturedAt - epoch) / 180000) +
               fleet.indexOf(fixture)) %
               3 !==
             2,
         });
-        pending = frame(boot, ++seq, capturedAt, on);
+        if(calibration?.status!=="running" && heldLamp!==intended) {
+          writeReceiverState(heldFile,{on:intended});
+          heldLamp=intended;
+        }
+        const fault = storage.one("SELECT fault FROM review_faults WHERE channel=?", channel)?.fault;
+        const on = fault === "open" ? false : fault === "stuck" ? true : intended;
+        if (fixture.auxContact) auxiliaryFeedback=(fault==="stuck" || intended)?"CLOSED":"OPEN";
+        const load = await installedLoad();
+        if (load === null) {
+          // A changed/removed or now-shared mapping has no independent measurement.
+          nextTime = capturedAt + effectiveSeconds * 1000;
+          await delay(1000);
+          continue;
+        }
+        const delivered = fault === "partial" && load.count > 2 ? load.watts*(load.count-2)/load.count : load.watts;
+        const rawFrame=frame(boot, ++seq, capturedAt, on && delivered > 0, delivered / referenceWatts);
+        if(effectiveSeconds>60) {
+          const {samples,...fields}=rawFrame;
+          pending={...fields,signal:waveform(rawFrame)};
+        } else pending=packReviewWaveform(rawFrame);
+        // This independent virtual meter models the supply and a fixed, undimmed load.
+        // The physical acquisition path requires an actual verified instrument.
+        meterObservation(storage,channel,pending.batchId,capturedAt,{
+          volts:230 + Math.sin(seq/29)*0.45, factor:0.89, watts:on ? delivered : 0,
+          intended:intended ? "ON":"OFF", stable:!calibration || calibration.status!=="running", source:"simulated-meter"
+        });
+        retryUploadAt = capturedAt + 15000;
         await rtdb(source, gateway.idToken, "PUT", pending);
-        // Append synthetic legacy state through the emulator and exercise the portal's exact-ID sync.
-        const legacy = {
-          deviceId: device.device,
-          simulated: true,
-          status: on ? "ON" : "OFF",
-          current: on ? 0.146 : 0,
-          timestamp: capturedAt,
-        };
-        if (primary)
-          await rtdb(
-            "devices/LG001/readings/live-" + pending.batchId,
-            "owner",
-            "PUT",
-            legacy,
-          );
+        // Historical single-bulb readings remain in the legacy feed. The expanded group
+        // only publishes new current to its scoped channel because its CT covers multiple bulbs.
         nextTime = capturedAt + effectiveSeconds * 1000;
       }
+      failures = 0;
     } catch (e) {
+      // A timeout or a 429 does not invalidate the gateway token. A single controller
+      // leader reconciles enrollment only on a real identity failure or token renewal.
+      if (e.status === 401 || e.status === 403) lastLogin = 0;
+      failures++;
       console.warn("Review gateway retry:", e.message);
+      await delay(Math.min(20000,1200 * 2 ** Math.min(failures,4)) + Math.random() * 700);
     }
-    await delay(1000);
+    await delay(600);
   }
 }
 await start();

@@ -20,6 +20,7 @@ export const User = define(
     designation: str(100),
     contact_number: str(25),
     access_role: { type: D.TEXT },
+    access_location_id: { type: D.INTEGER },
     denied_permissions: {
       type: D.ARRAY(D.TEXT),
       defaultValue: [],

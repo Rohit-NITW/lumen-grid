@@ -232,6 +232,19 @@ bool network() {
   Serial.println("[NETWORK] Packet data session open");
   return true;
 }
+int signalDbm() {
+  // Serial transactions run exclusively on the gateway task. A missing/unknown CSQ is not a measured signal.
+  static uint32_t lastRead=0;
+  static int cached=0;
+  const uint32_t tick=millis();
+  if (lastRead && tick-lastRead < 60000) return cached;
+  lastRead=tick;
+  deadline=ms()+1800;
+  const String response=query("AT+CSQ", "+CSQ:", 1500);
+  int value=-1;
+  cached=sscanf(response.c_str(),"+CSQ: %d",&value)==1 && value>=0 && value<=31 ? -113+2*value : 0;
+  return cached;
+}
 void resetPacketSession() {
   deadline = ms() + 22000;
   disconnect();

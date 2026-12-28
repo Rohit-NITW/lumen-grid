@@ -63,7 +63,7 @@ export default function Settings() {
             onChange={(e) => setAdvanced(e.target.value === "advanced")}
           >
             <option value="simple">{t("Simple")}</option>
-            <option value="advanced">{t("Advanced")}</option>
+            {(user.access_role === "TECHNICIAN" || user.permissions?.includes("controllers.manage")) && <option value="advanced">{t("Advanced")}</option>}
           </select>
         </label>
         <label>
@@ -89,7 +89,7 @@ export default function Settings() {
         )}
       </section>
       {user.permissions?.includes("users.manage") && <AccessSettings />}
-      {user.permissions?.includes("controllers.manage") && <Organizations />}
+      {user.permissions?.includes("controllers.manage") && !user.access_location_id && <Organizations />}
       <div className="settings-grid">
         <section className="panel settings-panel">
           <div className="panel-heading">

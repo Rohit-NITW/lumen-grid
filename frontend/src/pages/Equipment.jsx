@@ -1,5 +1,11 @@
+import { ControllerHealth, LifecycleAction, ControllerArchiveList } from "./ControllerLifecycle";
+import FleetReview from "../components/FleetReview";
+import ControllerSetup, {Sensors} from "./ControllerSetup";
+import { api, errorMessage, stamp } from "../api";
+import { remember } from "../components/RecentEquipment";
 import GroupSwitches from "../components/GroupSwitches";
-import { gatewayLink } from "../channel";
+import RelayControl from "../components/RelayControl";
+import { gatewayLink, relayEndpoint } from "../channel";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Lightbulb, MapPin, Radio, TowerControl } from "lucide-react";
@@ -19,8 +25,8 @@ const can = (user, p) =>
   user?.permissions?.includes(p) ?? user?.role === "MODERATOR";
 export function Equipment({ controllersOnly = false } = {}) {
   const [params, setParams] = useSearchParams(),
-    { user, refresh, selectedLocation, advanced, config } = useApp();
-  const catalog = useQuery("/equipment"),
+    { user, refresh, selectedLocation, advanced, config, t } = useApp();
+  const catalog = useQuery("/equipment",{}, {poll:15000}),
     device = params.get("controller") ?? "",
     relay = params.get("relay") ?? "",
     archived = params.get("view") === "deleted";
@@ -68,7 +74,7 @@ export function Equipment({ controllersOnly = false } = {}) {
     go(1);
   }, [search, selectedLocation, device, relay, archived]);
   function done(message, deviceId) {
-    toast.success(message);
+    toast.success(t(message));
     refresh();
     open(null);
     setPicked([]);
@@ -79,46 +85,13 @@ export function Equipment({ controllersOnly = false } = {}) {
   function groupButtons(group) {
     return (
       <div className="eq-actions">
-        {permissions("inventory.add") && (
-          <Button
-            variant="secondary"
-            onClick={() => open({ kind: "add", group })}
-          >
-            + Add bulb
-          </Button>
-        )}
-        {permissions("inventory.add") && permissions("inventory.bulk") && (
-          <Button
-            variant="secondary"
-            onClick={() => open({ kind: "multiple", group })}
-          >
-            + Add multiple bulbs
-          </Button>
-        )}
-        {permissions("controllers.manage") && (
-          <Button
-            variant="secondary"
-            onClick={() => open({ kind: "group", group })}
-          >
-            Edit group
-          </Button>
-        )}
-        <Button
-          variant="secondary"
-          onClick={() => {
-            navigate({ controller: group.device_id, relay: group.relay_key });
-            document.getElementById("eq-bulbs")?.scrollIntoView();
-          }}
-        >
-          Manage bulbs
-        </Button>
-        {gatewayLink(group, config) && (
-          <Link className="button primary" to={gatewayLink(group, config)}>
-            Control and calibrate
-          </Link>
-        )}
+        <Link className="button secondary" to={"/manage-bulbs?group=" + group.id}>{t("View bulbs")}</Link>
+        {permissions("inventory.add") && <Link className="button secondary" to={"/manage-bulbs?group="+group.id+"&add=1"}>+ {t("Add bulb")}</Link>}
+        <Link className="button primary" to={"/calibration?group=" + group.id}>{t(group.has_calibration ? "Recalibrate" : "Calibrate")}</Link>
+        {permissions("controllers.manage") && <Button variant="secondary" onClick={() => open({kind:"group",group})}>{t("Edit")}</Button>}
+        {gatewayLink(group,config) && <Link className="button secondary" to={gatewayLink(group,config)+"#electrical-history"}>{t("View history")}</Link>}
         <Link className="button secondary" to={"/automation?group=" + group.id}>
-          Schedule
+          {t("Schedule")}
         </Link>
       </div>
     );
@@ -135,6 +108,15 @@ export function Equipment({ controllersOnly = false } = {}) {
         )),
   );
   const openSetup = params.has("setup") && permissions("controllers.manage");
+  useEffect(() => {
+    if(c) remember(user.id, "Controller", c.name+" · "+c.device_id, "/controllers?controller="+encodeURIComponent(c.device_id));
+  },[c?.id, c?.name, user.id]);
+  useEffect(() => {
+    if(params.has("configure") && g && permissions("controllers.manage")) {
+      open({kind:"group",group:g});
+      setParams({controller:device,relay},{replace:true});
+    }
+  },[g?.id,params.get("configure")]);
   const close = () => {
     open(null);
     if (params.has("setup")) navigate({});
@@ -142,35 +124,37 @@ export function Equipment({ controllersOnly = false } = {}) {
   return (
     <main className="equipment">
       <PageHeading
-        title={
+        title={t(
           archived
             ? "Recently deleted"
             : controllersOnly
               ? "Controllers"
               : "My lights"
-        }
-        subtitle={
+        )}
+        subtitle={t(
           archived
             ? "Review archived bulb records and restore their assignments."
             : "Choose a controller to see its relay groups and connected bulbs."
-        }
+        )}
       />
-      <nav className="eq-actions" aria-label="Equipment navigation">
+      <nav className="eq-actions" aria-label={t("Equipment navigation")}>
         <Button variant="secondary" onClick={() => navigate({})}>
-          All equipment
+          {t("All equipment")}
         </Button>
         <Button
           variant="secondary"
           onClick={() => navigate({ view: "deleted" })}
         >
-          Recently deleted
+          {t("Recently deleted")}
         </Button>
         {permissions("controllers.manage") && (
-          <Button onClick={() => navigate({ setup: "1" })}>
-            Add controller
+          <Button data-guide="add-controller" onClick={() => navigate({ setup: "1" })}>
+            + {t("Add controller")}
           </Button>
         )}
       </nav>
+      {controllersOnly && permissions("controllers.manage") && <Button variant="secondary" onClick={()=>open({kind:"controller-archive-list"})}>{t("Archived controllers")}</Button>}
+      {advanced && controllersOnly && permissions("controllers.manage") && <Link to="/controllers?setup=detailed">{t("Advanced setup and saved drafts")}</Link>}
       {controllersOnly &&
         groupList.length > 0 &&
         permissions("switch") &&
@@ -182,11 +166,12 @@ export function Equipment({ controllersOnly = false } = {}) {
           />
         )}
       <QueryState query={catalog}>
+        {controllersOnly && !archived && <FleetReview key={device} groups={groupList} device={device}/>}
         {!archived && (
           <>
             {device && (
               <div className="eq-path">
-                <button onClick={() => navigate({})}>Equipment</button>
+                <button onClick={() => navigate({})}>{t("Equipment")}</button>
                 <span> / </span>
                 <button onClick={() => navigate({ controller: device })}>
                   {c?.name || device}
@@ -195,7 +180,7 @@ export function Equipment({ controllersOnly = false } = {}) {
               </div>
             )}
             {visibleControllers.length > 0 ? (
-              <section aria-label="Controllers" className="eq-cards">
+              <section aria-label={t("Controllers")} className="eq-cards">
                 {visibleControllers.map((ctrl) => (
                   <article key={ctrl.id} className="panel eq-controller">
                     <div className="eq-line">
@@ -208,13 +193,17 @@ export function Equipment({ controllersOnly = false } = {}) {
                       </button>
                     </div>
                     <p>
-                      {ctrl.device_id} · {ctrl.kind} · {ctrl.communication} ·{" "}
+                      {ctrl.display_id || ctrl.device_id} · {t(ctrl.kind)} · {t(ctrl.communication)} ·{" "}
                       {
                         all.groups.filter((r) => r.controller_id === ctrl.id)
                           .length
                       }{" "}
-                      relay groups
+                      {t("relay groups")}
                     </p>
+                    <p>{all.locations.find(l => l.id === all.divisions.find(d => d.id === ctrl.division_id)?.location_id)?.location_name} · {all.divisions.find(d => d.id === ctrl.division_id)?.division_name}</p>
+                    <p><strong>{t(ctrl.disabled_at ? "Controller disabled" : ctrl.online === true ? "Online" : ctrl.online === false ? "Offline" : "Unconfirmed")}</strong> · {all.groups.filter(g => g.controller_id === ctrl.id).reduce((n,g)=>n+Number(g.bulb_count),0)} {t("Bulbs")} · {ctrl.active_faults ?? "—"} {t("Active faults")}</p>
+                    <small>{t("Last connected")} · {ctrl.last_connected ? stamp(ctrl.last_connected) : t("No recent report")}</small>
+                    {device === ctrl.device_id && <p><Button variant="secondary" onClick={()=>open({kind:"controller-health",controller:ctrl})}>{t("Controller health")}</Button></p>}
                     {device === ctrl.device_id &&
                       permissions("controllers.manage") && (
                         <div className="eq-actions">
@@ -224,7 +213,7 @@ export function Equipment({ controllersOnly = false } = {}) {
                               open({ kind: "controller", controller: ctrl })
                             }
                           >
-                            Edit controller
+                            {t("Edit controller")}
                           </Button>
                           <Button
                             variant="secondary"
@@ -232,21 +221,27 @@ export function Equipment({ controllersOnly = false } = {}) {
                               open({ kind: "relay", controller: ctrl })
                             }
                           >
-                            Add relay
+                            {t("Add relay")}
                           </Button>
+                          <Button variant="secondary" onClick={()=>open({kind:"sensors", controller:ctrl})}>{t("Configure current sensors")}</Button>
+                          {!ctrl.is_bound && !ctrl.disabled_at && <Button variant="secondary" onClick={()=>open({kind:"lifecycle",action:"bind",controller:ctrl})}>{t("Bind device")}</Button>}
+                          {!ctrl.replaced_by && <Button variant="secondary" onClick={()=>open({kind:"lifecycle",action:ctrl.disabled_at?"enable":"disable",controller:ctrl})}>{t(ctrl.disabled_at?"Enable controller":"Disable controller")}</Button>}
+                          {ctrl.is_bound && !ctrl.replaced_by && <Button variant="secondary" onClick={()=>open({kind:"lifecycle",action:"replace",controller:ctrl})}>{t("Replace controller")}</Button>}
+                          {ctrl.registry_pending && <Button variant="secondary" onClick={()=>open({kind:"lifecycle",action:"retry",controller:ctrl})}>{t("Retry connection")}</Button>}
+                          <Button variant="secondary" onClick={()=>open({kind:"archive-controller", controller:ctrl})}>{t("Archive controller")}</Button>
                         </div>
                       )}
                   </article>
                 ))}
               </section>
             ) : (
-              <p>No controllers in this location.</p>
+              <p>{t("No controllers in this location.")}</p>
             )}
             {c?.kind === "High-mast" && groupList.length > 0 && (
               <figure className="panel eq-mast">
                 <figcaption>
                   <TowerControl aria-hidden="true" />{" "}
-                  <strong>{c.name} · high-mast layout</strong>
+                  <strong>{c.name} · {t("high-mast layout")}</strong>
                 </figcaption>
                 <div>
                   {groupList.map((r, i) => (
@@ -270,7 +265,7 @@ export function Equipment({ controllersOnly = false } = {}) {
                     >
                       <strong>{r.name}</strong>
                       <span>
-                        {r.bulb_count} bulbs · {r.relay_key}
+                        {r.bulb_count} {t("bulbs")} · {r.relay_key}
                       </span>
                       <span className="eq-lamps" aria-hidden="true">
                         {Array.from(
@@ -285,8 +280,10 @@ export function Equipment({ controllersOnly = false } = {}) {
                 </div>
               </figure>
             )}
+            {device && <div className="eq-actions"><Link className="button secondary" to={"/manage-bulbs?device="+encodeURIComponent(device)}>{t("View connected bulbs")}</Link>
+              <Link className="button secondary" to={"/calibration?device="+encodeURIComponent(device)}>{t("Calibrate Lights")}</Link></div>}
             {device && (
-              <section className="eq-cards" aria-label="Relay groups">
+              <section className="eq-cards" aria-label={t("Relay groups")}>
                 {groupList
                   .filter((r) => !g || g.id === r.id)
                   .map((r) => (
@@ -307,15 +304,15 @@ export function Equipment({ controllersOnly = false } = {}) {
                       </p>
                       <dl>
                         <div>
-                          <dt>Bulbs</dt>
+                          <dt>{t("Bulbs")}</dt>
                           <dd>{r.bulb_count}</dd>
                         </div>
                         <div>
-                          <dt>Installed watts</dt>
+                          <dt>{t("Installed watts")}</dt>
                           <dd>{r.installed_watts} W</dd>
                         </div>
                         <div>
-                          <dt>Expected current</dt>
+                          <dt>{t("Expected current")}</dt>
                           <dd>
                             {r.expected_current == null
                               ? "—"
@@ -324,18 +321,22 @@ export function Equipment({ controllersOnly = false } = {}) {
                         </div>
                       </dl>
                       <p>
-                        {r.review_required
-                          ? "Calibration needs review"
-                          : "Calibration reviewed"}
+                        {r.review_required ? t("Recalibration recommended") : t(r.calibration_status || "Calibration status unavailable")}
                         {!gatewayLink(r, config) &&
-                          " · Hardware controls unavailable"}
+                          " · " + t("Hardware controls unavailable")}
                       </p>
+                      <dl><div><dt>{t("Contactor")}</dt><dd>{r.contactor_id || t("Not set")}</dd></div>
+                        <div><dt>{t("Watts per bulb")}</dt><dd>{r.common_unit_watts!=null ? r.common_unit_watts+" W" : r.bulb_count ? t("Mixed wattages"):r.nominal_bulb_watts ? r.nominal_bulb_watts+" W":t("Not set")}</dd></div>
+                        <div><dt>{t("Current")}</dt><dd>{r.latest_current_amps==null?t("Not reported"):Number(r.latest_current_amps).toFixed(3)+" A"}</dd></div>
+                        <div><dt>{t("Schedule")}</dt><dd>{t(r.automation_status || "Manual")}</dd></div></dl>
+                      <p>{t("Last calibrated")} · {r.last_calibrated_at ? stamp(r.last_calibrated_at) : t("No saved calibration")}</p>
                       {advanced && (
                         <p>
-                          Configuration version {r.version} · tolerance{" "}
+                          {t("Configuration version")} {r.version} · {t("tolerance")}{" "}
                           {Number(r.tolerance_pct)}%
                         </p>
                       )}
+                      <RelayControl compact={!g} endpoint={relayEndpoint(r, config)} name={r.name} />
                       {groupButtons(r)}
                     </article>
                   ))}
@@ -348,33 +349,33 @@ export function Equipment({ controllersOnly = false } = {}) {
         <section id="eq-bulbs" className="panel eq-list">
           <div className="eq-list-head">
             <h2>
-              {g ? g.name + " bulbs" : archived ? "Archived bulbs" : "Bulbs"}
+              {g ? g.name + " · " + t("Bulbs") : t(archived ? "Archived bulbs" : "Bulbs")}
             </h2>
             <label>
-              Find bulbs
+              {t("Find bulbs")}
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Bulb, street, device or location"
+                placeholder={t("Bulb, street, device or location")}
               />
             </label>
           </div>
           {picked.length > 0 && (
             <div className="eq-actions">
-              <strong>{picked.length} selected</strong>
+              <strong>{picked.length} {t("selected")}</strong>
               {!archived && permissions("inventory.edit") && (
                 <>
                   <Button
                     variant="secondary"
                     onClick={() => action("edit", picked)}
                   >
-                    Edit selected
+                    {t("Edit selected")}
                   </Button>
                   <Button
                     variant="secondary"
                     onClick={() => action("move", picked)}
                   >
-                    Move selected
+                    {t("Move selected")}
                   </Button>
                 </>
               )}
@@ -385,7 +386,7 @@ export function Equipment({ controllersOnly = false } = {}) {
                     action(archived ? "restore" : "archive", picked)
                   }
                 >
-                  {archived ? "Restore" : "Delete"} selected
+                  {t(archived ? "Restore selected" : "Delete selected")}
                 </Button>
               )}
             </div>
@@ -395,11 +396,12 @@ export function Equipment({ controllersOnly = false } = {}) {
               <table>
                 <thead>
                   <tr>
-                    <th>Choose</th>
-                    <th>Bulb</th>
-                    <th>Assignment</th>
-                    <th>Watts</th>
-                    <th>Actions</th>
+                    <th>{t("Choose")}</th>
+                    <th>{t("Bulb")}</th>
+                    <th>{t("Assignment")}</th>
+                    <th>{t("Watts")}</th>
+                    {!archived && <th>{t("Light switch")}</th>}
+                    <th>{t("Actions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -408,7 +410,7 @@ export function Equipment({ controllersOnly = false } = {}) {
                       <td>
                         {permissions("inventory.bulk") && (
                           <input
-                            aria-label={"Select " + b.bulb_code}
+                            aria-label={t("Select {id}",{id:b.bulb_code})}
                             type="checkbox"
                             checked={picked.some((x) => x.id === b.id)}
                             onChange={(e) =>
@@ -439,9 +441,10 @@ export function Equipment({ controllersOnly = false } = {}) {
                       <td>
                         {b.location_name} · {b.division_name}
                         <br />
-                        {b.group_name || "Unassigned"}
+                        {b.group_name || t("Unassigned")}
                       </td>
                       <td>{b.wattage} W</td>
+                      {!archived && <td><RelayControl compact endpoint={relayEndpoint(b, config)} name={b.bulb_name} bulbId={b.id} /></td>}
                       <td>
                         <div className="eq-actions">
                           {!archived && permissions("inventory.edit") && (
@@ -449,7 +452,7 @@ export function Equipment({ controllersOnly = false } = {}) {
                               variant="secondary"
                               onClick={() => action("edit", [b])}
                             >
-                              Edit
+                              {t("Edit")}
                             </Button>
                           )}
                           {permissions("inventory.archive") && (
@@ -459,7 +462,7 @@ export function Equipment({ controllersOnly = false } = {}) {
                                 action(archived ? "restore" : "archive", [b])
                               }
                             >
-                              {archived ? "Restore" : "Delete"}
+                              {t(archived ? "Restore" : "Delete")}
                             </Button>
                           )}
                           {archived &&
@@ -469,7 +472,7 @@ export function Equipment({ controllersOnly = false } = {}) {
                                 variant="secondary"
                                 onClick={() => action("purge", [b])}
                               >
-                                Delete permanently
+                                {t("Delete permanently")}
                               </Button>
                             )}
                         </div>
@@ -479,7 +482,7 @@ export function Equipment({ controllersOnly = false } = {}) {
                 </tbody>
               </table>
             </div>
-            {!rows.data?.total && <p>No matching bulbs.</p>}
+            {!rows.data?.total && <p>{t("No matching bulbs.")}</p>}
             {rows.data?.total > 30 && (
               <div className="eq-actions">
                 <Button
@@ -490,10 +493,10 @@ export function Equipment({ controllersOnly = false } = {}) {
                     setPicked([]);
                   }}
                 >
-                  Previous
+                  {t("Previous")}
                 </Button>
                 <span>
-                  Page {page} of {Math.ceil(rows.data.total / 30)}
+                  {t("Page {page} of {total}",{page,total:Math.ceil(rows.data.total / 30)})}
                 </span>
                 <Button
                   variant="secondary"
@@ -503,7 +506,7 @@ export function Equipment({ controllersOnly = false } = {}) {
                     setPicked([]);
                   }}
                 >
-                  Next
+                  {t("Next")}
                 </Button>
               </div>
             )}
@@ -512,7 +515,7 @@ export function Equipment({ controllersOnly = false } = {}) {
       )}
       {params.has("bulb") && !dialog && (
         <Modal
-          title={detail.data?.bulb_name || "Bulb details"}
+          title={detail.data?.bulb_name || t("Bulb details")}
           onClose={() =>
             setParams((p) => {
               p.delete("bulb");
@@ -529,40 +532,40 @@ export function Equipment({ controllersOnly = false } = {}) {
                 <p>
                   <MapPin size={16} /> {detail.data.location_name} /{" "}
                   {detail.data.division_name} /{" "}
-                  {detail.data.group_name || "Unassigned"}
+                  {detail.data.group_name || t("Unassigned")}
                 </p>
                 <p>
-                  Controller {detail.data.device_id || "—"} · Relay{" "}
-                  {detail.data.relay_key || "—"} · Sensor{" "}
+                  {t("Controller")} {detail.data.device_id || "—"} · {t("Relay")}{" "}
+                  {detail.data.relay_key || "—"} · {t("Current sensor")}{" "}
                   {detail.data.ct_key || "—"}
                 </p>
                 <p>
-                  Installed {detail.data.installation_date} · Expected current{" "}
+                  {t("Installed")} {detail.data.installation_date} · {t("Expected current")}{" "}
                   {detail.data.expected_current == null
                     ? "—"
                     : Number(detail.data.expected_current) + " A"}
                 </p>
                 {detail.data.notes && <p>{detail.data.notes}</p>}
                 <Link to={"/bulbs/" + detail.data.id + "/overview"}>
-                  Individual bulb analytics
+                  {t("Individual bulb analytics")}
                 </Link>
                 {gatewayLink(detail.data, config) && (
                   <>
                     <Link to={gatewayLink(detail.data, config)}>
-                      Group control and calibration
+                      {t("Group control and calibration")}
                     </Link>
                     <Link
                       to={
                         gatewayLink(detail.data, config) + "#electrical-report"
                       }
                     >
-                      Group current and energy graphs
+                      {t("Group current and energy graphs")}
                     </Link>
                   </>
                 )}
                 {detail.data.group_id && (
                   <Link to={"/alerts?group_id=" + detail.data.group_id}>
-                    Group fault history
+                    {t("Group fault history")}
                   </Link>
                 )}
                 <Link
@@ -573,11 +576,11 @@ export function Equipment({ controllersOnly = false } = {}) {
                     detail.data.wattage
                   }
                 >
-                  Open bulb monitoring
+                  {t("Open bulb monitoring")}
                 </Link>
                 {permissions("inventory.edit") && detail.data.is_active && (
                   <Button onClick={() => action("edit", [detail.data])}>
-                    Edit bulb
+                    {t("Edit bulb")}
                   </Button>
                 )}
               </div>
@@ -585,7 +588,15 @@ export function Equipment({ controllersOnly = false } = {}) {
           </QueryState>
         </Modal>
       )}
-      {openSetup && catalog.data && (
+      {openSetup && catalog.data && params.get("setup") !== "detailed" && <ControllerSetup catalog={all} initialLocation={selectedLocation} done={done} onClose={close}/>}
+      {dialog?.kind === "controller" && <ControllerSetup controller={dialog.controller} catalog={all} done={done} onClose={close}/>}
+      {dialog?.kind==="controller-health" && <ControllerHealth controller={dialog.controller} close={close}/>}
+      {dialog?.kind==="lifecycle" && <LifecycleAction {...dialog} catalog={all} done={done} close={close}/>}
+      {dialog?.kind==="controller-archive-list" && <ControllerArchiveList close={close} restore={controller=>open({kind:"lifecycle",action:"restore",controller})}/>}
+      {dialog?.kind === "sensors" && <Sensors controller={dialog.controller} catalog={all} done={done} onClose={close}/>}
+      {dialog?.kind === "archive-controller" && <Modal title={t("Archive controller")} onClose={close}><p>{dialog.controller.name} · {dialog.controller.device_id}. {t("Active equipment assignments must be removed first.")}</p>
+        <div className="eq-actions"><Button variant="secondary" onClick={close}>{t("Cancel")}</Button><Button onClick={async()=>{try {await api.delete("/equipment/controllers/"+dialog.controller.id); done("Controller archived.");navigate({});} catch(e){toast.error(t(errorMessage(e)));}}}>{t("Archive controller")}</Button></div></Modal>}
+      {openSetup && catalog.data && params.get("setup") === "detailed" && (
         <EquipmentWizard
           catalog={all}
           initialLocation={selectedLocation}
@@ -613,11 +624,12 @@ export function Equipment({ controllersOnly = false } = {}) {
         <GroupEdit
           group={dialog.group}
           controllers={all.controllers}
+          sensors={all.sensors}
           done={done}
           onClose={close}
         />
       )}
-      {["controller", "relay"].includes(dialog?.kind) && (
+      {dialog?.kind === "relay" && (
         <ControllerEdit
           controller={dialog.controller}
           addRelay={dialog.kind === "relay"}

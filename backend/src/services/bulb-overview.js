@@ -2,6 +2,9 @@ import { QueryTypes } from "sequelize";
 import { sequelize } from "../models/index.js";
 import { config } from "../config/env.js";
 import { ApiError } from "../middleware/errors.js";
+import { resolveGroup } from "./equipment.js";
+import { circuitReading } from "./controller-directory.js";
+import { groupLoad } from "./circuit-estimate.js";
 import { currentRate } from "./monitoring.js";
 import { getStage2Storage } from "./stage2-store.js";
 import {
@@ -66,7 +69,7 @@ async function legacySeries(bulb, bins, cutoff, available) {
       `,
     samples AS (SELECT idx, count(*)::int AS samples,
       SUM((reading->>'amps')::float8) AS amp_sum,count(reading->>'amps')::int AS amp_n,
-      max((reading->>'amps')::float8) AS peak, sum((reading->>'volts')::float8) AS volt_sum,count(reading->>'volts')::int AS volt_n,
+      min((reading->>'amps')::float8) AS low,max((reading->>'amps')::float8) AS peak, sum((reading->>'volts')::float8) AS volt_sum,count(reading->>'volts')::int AS volt_n,
       sum((reading->>'watts')::float8) AS watt_sum,count(reading->>'watts')::int AS watt_n,
       bool_or(reading->>'simulated'='true') AS simulated
       FROM buckets JOIN firebase_samples s ON s.bulb_id=$1 AND s.reading_timestamp>=a AND s.reading_timestamp<b GROUP BY idx),
@@ -77,7 +80,7 @@ async function legacySeries(bulb, bins, cutoff, available) {
       sum(CASE WHEN i.watts>0 THEN extract(epoch FROM least(i.ended,b)-greatest(i.started,a))/3600 ELSE 0 END)::float8 AS hours
       FROM buckets JOIN firebase_status_intervals i ON i.bulb_id=$1 AND i.reading_type='ESTIMATED'
       AND i.ended>i.started AND i.ended>a AND i.started<b GROUP BY idx)
-    SELECT idx,samples,amp_sum,amp_n,peak,volt_sum,volt_n,watt_sum,watt_n,simulated,metered_kwh,estimated_kwh,hours,covered_ms
+    SELECT idx,samples,amp_sum,amp_n,low,peak,volt_sum,volt_n,watt_sum,watt_n,simulated,metered_kwh,estimated_kwh,hours,covered_ms
       FROM buckets LEFT JOIN samples USING(idx) LEFT JOIN metered USING(idx) LEFT JOIN estimated USING(idx)`,
     params,
   );
@@ -125,16 +128,26 @@ export function combineBin(bin, legacy = {}, ct, share, shared, tariff) {
   const individualPeaks = [legacy.peak, shared ? null : ct?.max].filter(
     (v) => v != null,
   );
+  const lows = [legacy.low, shared ? null : ct?.min].filter((v) => v != null);
   return {
     ...bin,
+    coveredMs: Math.min(coveredMs, bin.end - bin.time),
+    min: lows.length ? Math.min(...lows) : null,
+    groupMin: shared ? (ct?.min ?? null) : null,
+    groupMax: shared ? (ct?.max ?? null) : null,
+    reference: ct?.reference ?? null,
     samples: Number(legacy.samples || 0) + (ct?.samples || 0),
     measured,
     ampSum,
     amps: weighted(ampSum, measured),
     peak: individualPeaks.length ? Math.max(...individualPeaks) : null,
     groupAmps: shared ? (ct?.amps ?? null) : null,
-    volts: weighted(legacy.volt_sum, legacy.volt_n),
-    measuredWatts: weighted(legacy.watt_sum, legacy.watt_n),
+    volts: weighted(Number(legacy.volt_sum || 0)+(shared ? 0 : (ct?.volts || 0)*(ct?.voltageCount || 0)),
+      Number(legacy.volt_n || 0)+(shared ? 0 : ct?.voltageCount || 0)),
+    groupVolts:shared ? ct?.volts ?? null : null,
+    measuredWatts:weighted(Number(legacy.watt_sum || 0)+(shared ? 0 : (ct?.meterWatts || 0)*(ct?.powerCount || 0)),
+      Number(legacy.watt_n || 0)+(shared ? 0 : ct?.powerCount || 0)),
+    groupMeterWatts:shared ? ct?.meterWatts ?? null : null,
     estimatedWatts:
       estimated != null && coveredMs > 0
         ? (estimated * 3600000000) / coveredMs
@@ -142,7 +155,9 @@ export function combineBin(bin, legacy = {}, ct, share, shared, tariff) {
     metered,
     estimated,
     kwh,
-    cost: kwh == null ? null : kwh * tariff,
+    cost: ctEnergy!=null && ct && Object.hasOwn(ct,"cost")
+      ? ct.cost==null ? null : ct.cost*share+((legacy.estimated_kwh || 0)+(legacy.metered_kwh || 0))*tariff
+      : kwh == null ? null : kwh * tariff,
     hours: sum([legacy.hours, shared ? null : ct?.onHours]),
     groupHours: shared ? (ct?.onHours ?? null) : null,
     simulated:
@@ -155,8 +170,11 @@ function totals(rows, faultCount) {
   const n = sum(rows.map((r) => r.measured));
   const peaks = rows.map((r) => r.peak).filter((v) => v != null);
   return {
+    coveragePercent:
+      (100 * (sum(rows.map((r) => r.coveredMs)) || 0)) /
+      (rows.at(-1).end - rows[0].time),
     kwh: sum(rows.map((r) => r.kwh)),
-    cost: sum(rows.map((r) => r.cost)),
+    cost: rows.some(r=>r.kwh!=null && r.cost==null) ? null : sum(rows.map((r) => r.cost)),
     hours: sum(rows.map((r) => r.hours)),
     groupHours: sum(rows.map((r) => r.groupHours)),
     amps: weighted(sum(rows.map((r) => r.ampSum)), n),
@@ -175,13 +193,14 @@ export async function bulbOverview(id, query) {
     throw new ApiError(400, "Unknown graph interval.");
   const [bulb] = await select(
     `SELECT b.*,r.name AS group_name,r.relay_key,r.ct_key,c.device_id,d.location_id,d.division_name,l.location_name,
-    t.bulb_count,t.installed_watts,f.available,f.latest FROM bulbs b JOIN divisions d ON d.id=b.division_id JOIN locations l ON l.id=d.location_id
+    t.bulb_count,t.installed_watts,f.available,f.latest,
+    EXISTS(SELECT 1 FROM equipment_relays peer WHERE peer.controller_id=r.controller_id AND peer.ct_key=r.ct_key AND peer.id<>r.id) AS sensor_shared FROM bulbs b JOIN divisions d ON d.id=b.division_id JOIN locations l ON l.id=d.location_id
     LEFT JOIN equipment_relays r ON r.id=b.group_id LEFT JOIN equipment_controllers c ON c.id=r.controller_id
     LEFT JOIN equipment_group_totals t ON t.group_id=r.id LEFT JOIN firebase_devices f ON f.bulb_id=b.id WHERE b.id=$1`,
     [id],
   );
   if (!bulb) throw new ApiError(404, "Bulb not found.");
-  const store = bulb.ct_key && bulb.is_active ? getStage2Storage() : null;
+  const store = bulb.ct_key && !bulb.sensor_shared && bulb.is_active ? getStage2Storage() : null;
   const channel = [bulb.device_id, bulb.relay_key, bulb.ct_key].join("/");
   const first = store?.one(
     "SELECT min(time) AS time FROM telemetry JOIN captures USING(channel,id) WHERE channel=? AND known=1 AND state IN ('ON','OFF')",
@@ -256,7 +275,13 @@ export async function bulbOverview(id, query) {
     ),
   ]);
   const { latest: ignored, ...metadata } = bulb;
+  let load=null;
+  if(store && bulb.group_id) {
+    const mapped=await resolveGroup(bulb.device_id,bulb.relay_key);
+    if(mapped) load=circuitReading(mapped.group)?.load ?? groupLoad(mapped.group,mapped.bulbs,null,store.profile(channel));
+  }
   return {
+    load,
     ...now,
     previous: previous.totals,
     start: range.start,

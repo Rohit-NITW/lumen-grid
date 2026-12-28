@@ -1,10 +1,12 @@
 // Read-only smoke test for the isolated complete-portal review.
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { fleet, channelName } from "./fleet.mjs";
+import { campus, fleet, inventory, channelName } from "./fleet.mjs";
 import { readFile } from "node:fs/promises";
 const portal = "http://127.0.0.1:4384";
 const api = portal + "/api";
+const first = fleet.find(c => c.legacyFeed);
+const primary = "/stage2/channels/" + channelName(first);
 const emulator = "http://127.0.0.1:9101/";
 if (
   process.env.STAGE2_LOCAL_REVIEW !== "true" ||
@@ -47,20 +49,21 @@ assert.deepEqual(
   "exact channel-specific generated review rules must be installed on the review namespace",
 );
 const anonymous = await fetch(
-  emulator + "relayStage1/LG001/RLY1/health.json?ns=demo-candela-platform",
+  emulator + "relayStage1/" + first.device + "/" + first.relay + "/health.json?ns=demo-candela-platform",
 );
 assert.ok(
   [401, 403].includes(anonymous.status),
   "anonymous heartbeat read denied",
 );
-const health = await getJson(api + "/config");
+const [moderator, admin] = await Promise.all([login(true), login(false)]);
+const health = await getJson(api + "/config", moderator);
 assert.equal(health.stage2_local_review, true);
 assert.equal(health.stage2_enabled, true);
-const [moderator, admin] = await Promise.all([login(true), login(false)]);
+
 const [locations, gateway, readOnly, missingFeed] = await Promise.all([
   getJson(api + "/locations", moderator),
-  getJson(api + "/stage2/LG001", moderator),
-  getJson(api + "/stage2/LG001", admin),
+  getJson(api + primary, moderator),
+  getJson(api + primary, admin),
   getJson(emulator + "devices/LG003/readings.json?ns=demo-candela-platform", {
     Authorization: "Bearer owner",
   }),
@@ -73,8 +76,8 @@ assert.equal(gateway.capabilities.canOperate, true);
 assert.equal(readOnly.capabilities.canOperate, false);
 assert.ok(gateway.versions.length >= 2);
 assert.ok(gateway.energy.kwh > 0 && gateway.energy.cost > 0);
-const nitw = locations.data.find((row) => row.name === "NITW");
-assert.ok(nitw, "NITW inventory");
+const nitw = locations.data.find((row) => row.name === campus);
+assert.ok(nitw, "Original campus inventory");
 const divisions = await getJson(
   api + "/locations/" + nitw.id + "/divisions",
   admin,
@@ -90,7 +93,7 @@ for (const key of ["last_updated", "units_consumed", "total_cost", "reading"])
   assert.equal(missing[key], null, "LG003 " + key);
 const [status, history] = await Promise.all([
   getJson(api + "/bulbs/" + seeded.id + "/status", admin),
-  getJson(api + "/stage2/LG001/history", admin),
+  getJson(api + primary + "/history", admin),
 ]);
 assert.ok(
   ["ON", "OFF"].includes(status.latest?.status),
@@ -104,8 +107,12 @@ console.log(
   "PASS: separate logins, gateway permissions, inhibited TEST heartbeat, profiles, legacy LG001 sync, history, kWh/cost, and missing LG003 readings.",
 );
 
-assert.equal(health.stage2_channels.length, fleet.length);
-for (const c of fleet.slice(1)) {
+const configured = new Set(health.stage2_channels.map(channelName));
+for (const channel of fleet) assert.ok(configured.has(channelName(channel)), channelName(channel));
+const unmapped = inventory.find(group => group.ct === null);
+assert.ok(!health.stage2_channels.some(c => c.device === unmapped.device && c.relay === unmapped.relay));
+
+for (const c of fleet.filter(c => c !== first)) {
   const g = await getJson(
     api + "/stage2/channels/" + channelName(c),
     moderator,
@@ -117,5 +124,5 @@ for (const c of fleet.slice(1)) {
   assert.ok(g.energy.kwh > 0, "historical energy " + channelName(c));
 }
 console.log(
-  "PASS: six exact channels, four gateways, role-scoped group telemetry and nonzero historical energy.",
+  `PASS: ${fleet.length} scoped channels on ${new Set(fleet.map(c => c.device)).size} controllers report TEST telemetry and historical energy.`,
 );

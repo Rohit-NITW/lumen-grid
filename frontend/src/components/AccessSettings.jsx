@@ -25,6 +25,7 @@ export default function AccessSettings() {
     [page, setPage] = useState(1),
     [editing, setEditing] = useState(null),
     [role, setRole] = useState("VIEWER"),
+    [site,setSite]=useState(""),
     [denied, setDenied] = useState([]),
     [busy, setBusy] = useState(false);
   const accounts = useQuery("/admin/users", {
@@ -33,10 +34,11 @@ export default function AccessSettings() {
       page,
     }),
     spec = useQuery("/admin/roles");
+  const sites=useQuery("/workspace/locations");
   async function save() {
     setBusy(true);
     try {
-      await api.put("/admin/users/" + editing.id + "/access", { role, denied });
+      await api.put("/admin/users/" + editing.id + "/access", { role, denied, ...(role==="LOCATION_ADMIN"?{location_id:Number(site)}:{}) });
       setEditing(null);
       refresh();
       toast.success("Permissions saved.");
@@ -63,6 +65,7 @@ export default function AccessSettings() {
               ))}
             </select>
           </label>
+          {role==="LOCATION_ADMIN" && <label>Assigned location <select value={site} onChange={e=>setSite(e.target.value)}><option value="">Choose location</option>{sites.data?.locations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
           <p>
             Roles set the available actions. Tick an action below to block it
             for this person.
@@ -87,7 +90,7 @@ export default function AccessSettings() {
                 </label>
               ))}
           </div>
-          <button className="button primary" disabled={busy} onClick={save}>
+          <button className="button primary" disabled={busy || (role==="LOCATION_ADMIN"&&!site)} onClick={save}>
             Save access
           </button>{" "}
           <button className="button secondary" onClick={() => setEditing(null)}>
@@ -127,6 +130,7 @@ export default function AccessSettings() {
                         <button
                           onClick={() => {
                             setEditing(a);
+                            setSite(a.access_location_id || "");
                             setRole(a.access_role || "VIEWER");
                             setDenied(a.denied_permissions || []);
                           }}

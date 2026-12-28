@@ -10,5 +10,6 @@ int main(){
  p.spans[1].from=p.start+200;p.checksum=checksum(p);assert(!valid(p));
  p.count=0;p.locked=1;p.checksum=checksum(p);assert(valid(p));
  assert(desired(p,p.start+102,false,9)==Off);
+ p.locked=2;p.checksum=checksum(p);assert(valid(p));assert(desired(p,p.start+200,true,0)==Hold);
  ++p.generation;assert(!valid(p));return 0;
 }

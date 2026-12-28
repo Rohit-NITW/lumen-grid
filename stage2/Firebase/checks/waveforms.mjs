@@ -1,3 +1,4 @@
+import {databasePort} from './emulator-network.mjs';
 // Run only with the isolated demo project started by npm run check.
 import {assertFails, assertSucceeds, initializeTestEnvironment} from '@firebase/rules-unit-testing';
 import {readFile} from 'node:fs/promises';
@@ -5,7 +6,7 @@ import {get, ref, set, update} from 'firebase/database';
 
 const env = await initializeTestEnvironment({
   projectId: 'demo-lumengrid-waveforms',
-  database: {host: '127.0.0.1', port: 9000,
+  database: {host: '127.0.0.1', port: databasePort,
     rules: await readFile(new URL('../database.rules.json', import.meta.url), 'utf8')},
 });
 const device = env.authenticatedContext('gateway-a').database();
@@ -60,4 +61,15 @@ try {
   await assertFails(set(ref(device,raw),next));
   await assertFails(get(ref(device,ack)));
   console.log('Stage 2 registry, raw schema, whole-frame retries, protected acknowledgements and offline timestamp cases passed.');
+  await trustedWrite("gatewayRegistry/LG001/enabled",true);
+  await trustedWrite(raw,null);
+  const {samples,...meta}=frame;
+  const summary={...meta,signal:{offset:2048,rms:25.3,filteredRms:25.22,cycleMad:0.04,clipped:false,unstable:false}};
+  await assertSucceeds(set(ref(device,raw),summary));
+  await assertSucceeds(set(ref(device,raw),summary));
+  await assertFails(set(ref(device,raw),{...summary,signal:{...summary.signal,rms:1}}));
+  await assertFails(set(ref(device,raw),{...summary,samples}));
+  await assertFails(set(ref(device,raw),{...summary,signal:{...summary.signal,rms:-1}}));
+  await assertFails(set(ref(device,raw),frame));
+  console.log("Physical summary schema, authenticated replay and raw/summary exclusivity passed.");
 } finally {await env.cleanup();}

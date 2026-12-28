@@ -1,0 +1,201 @@
+{
+  "channel": {
+    "device": "LG001",
+    "relay": "RLY2",
+    "ct": "CT2"
+  },
+  "version": "c1739786-e3d4-4dda-ba97-286a57f149c4",
+  "profile": {
+    "noise": 1.958789270060172,
+    "baseline": 25.722082144490173,
+    "statistics": {
+      "meanOff": 1.945709585883917,
+      "meanOn": 25.762093949524157,
+      "medianOff": 1.958789270060172,
+      "medianOn": 25.722082144490173,
+      "offRange": 0.09695506776619323,
+      "onRange": 0.39730108699363953,
+      "separation": 23.595802030865446,
+      "separationToSpread": 23.595802030865446,
+      "quality": "High separation"
+    },
+    "offThreshold": 9.852914621300702,
+    "onThreshold": 17.71818196492252,
+    "referenceAmps": 0.435,
+    "amperesPerCount": 0.01696078963844378,
+    "context": {
+      "device": "LG001",
+      "relay": "RLY2",
+      "ct": "CT2",
+      "organizationId": 1,
+      "locationId": 1,
+      "divisionId": 1,
+      "locationName": "NIT Warangal",
+      "divisionName": "Administrative Block",
+      "controllerName": "LG001",
+      "controllerDisplayId": "LG001",
+      "referenceVoltage": null,
+      "voltageAt": null,
+      "voltageSource": null,
+      "tolerancePct": 12,
+      "relayName": "Library walkway",
+      "controllerId": 1,
+      "relayId": 45,
+      "sensorId": 14,
+      "circuitId": "7",
+      "hardwareConfigurationVersion": 1,
+      "bulbs": [
+        {
+          "id": 29,
+          "code": "ENT-B-01",
+          "watts": 30,
+          "type": "LED"
+        },
+        {
+          "id": 30,
+          "code": "ENT-B-02",
+          "watts": 30,
+          "type": "LED"
+        },
+        {
+          "id": 31,
+          "code": "ENT-B-03",
+          "watts": 30,
+          "type": "LED"
+        }
+      ]
+    },
+    "operator": "candela-review-moderator",
+    "profileVersion": "c1739786-e3d4-4dda-ba97-286a57f149c4",
+    "offReadings": [
+      1.9876472776788858,
+      1.958789270060172,
+      1.8906922099126926
+    ],
+    "onReadings": [
+      25.98075039553797,
+      25.722082144490173,
+      25.58344930854433
+    ],
+    "source": "simulated",
+    "session": "c1739786-e3d4-4dda-ba97-286a57f149c4",
+    "groupVersion": 1,
+    "conversion": "verified-reference",
+    "observations": [
+      {
+        "state": "OFF",
+        "confirmedAt": 1798477967501,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-362d2d68-0000000d",
+        "capturedAt": 1798477974190,
+        "filteredRms": 1.9876472776788858,
+        "offset": 2047.9875
+      },
+      {
+        "state": "ON",
+        "confirmedAt": 1798477977723,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-362d2d68-0000000f",
+        "capturedAt": 1798477985031,
+        "filteredRms": 25.98075039553797,
+        "offset": 2047.9975
+      },
+      {
+        "state": "OFF",
+        "confirmedAt": 1798477987941,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-362d2d68-00000011",
+        "capturedAt": 1798477995860,
+        "filteredRms": 1.958789270060172,
+        "offset": 2048.015
+      },
+      {
+        "state": "ON",
+        "confirmedAt": 1798477998113,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-362d2d68-00000013",
+        "capturedAt": 1798478006708,
+        "filteredRms": 25.722082144490173,
+        "offset": 2047.995
+      },
+      {
+        "state": "OFF",
+        "confirmedAt": 1798478008300,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-362d2d68-00000015",
+        "capturedAt": 1798478017534,
+        "filteredRms": 1.8906922099126926,
+        "offset": 2047.99
+      },
+      {
+        "state": "ON",
+        "confirmedAt": 1798478018502,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-362d2d68-00000017",
+        "capturedAt": 1798478028367,
+        "filteredRms": 25.58344930854433,
+        "offset": 2048.005
+      }
+    ],
+    "completedAt": 1798478028656,
+    "detectedAmps": 0.43264179274833103,
+    "sensorCalibration": {
+      "version": "c1739786-e3d4-4dda-ba97-286a57f149c4",
+      "device": "LG001",
+      "ct": "CT2",
+      "sensorId": 14,
+      "amperesPerCount": 0.01696078963844378,
+      "adcOffset": 2047.9983333333337,
+      "noiseRmsCounts": 1.958789270060172,
+      "repeatabilityCounts": 0.39730108699363953,
+      "minimumResolvableChangeAmps": 0.00848039481922189,
+      "absoluteAccuracyAmps": null,
+      "method": "verified-reference",
+      "referenceAmps": 0.435,
+      "completedAt": 1798478028656,
+      "operator": "candela-review-moderator",
+      "hardwareConfigurationVersion": 1
+    },
+    "circuitReference": {
+      "version": "c1739786-e3d4-4dda-ba97-286a57f149c4",
+      "device": "LG001",
+      "relay": "RLY2",
+      "ct": "CT2",
+      "circuitId": "7",
+      "bulbs": [
+        {
+          "id": 29,
+          "code": "ENT-B-01",
+          "watts": 30,
+          "type": "LED"
+        },
+        {
+          "id": 30,
+          "code": "ENT-B-02",
+          "watts": 30,
+          "type": "LED"
+        },
+        {
+          "id": 31,
+          "code": "ENT-B-03",
+          "watts": 30,
+          "type": "LED"
+        }
+      ],
+      "installedBulbs": 3,
+      "commonWatts": 30,
+      "healthyCurrentPerBulb": 0.145,
+      "referenceVoltage": null,
+      "voltageAt": null,
+      "expectedRangeAmps": [
+        0.3828,
+        0.4872
+      ],
+      "referenceAmps": 0.435,
+      "groupVersion": 1,
+      "offThreshold": 9.852914621300702,
+      "onThreshold": 17.71818196492252,
+      "sensorVersion": "c1739786-e3d4-4dda-ba97-286a57f149c4"
+    }
+  }
+}

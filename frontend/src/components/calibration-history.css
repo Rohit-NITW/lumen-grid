@@ -1,0 +1,108 @@
+.cal-hist {
+  padding: clamp(16px, 2.3vw, 30px);
+  min-width: 0;
+}
+.cal-hist-heading,
+.cal-hist-actions,
+.cal-hist-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.cal-hist-heading {
+  justify-content: space-between;
+  margin-bottom: 1.2rem;
+}
+.cal-hist-heading h2 {
+  font-size: 1.25rem;
+  margin: 0;
+}
+.cal-hist-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 1.5rem;
+}
+.cal-hist-filters label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 0.87rem;
+}
+.cal-hist-filters input,
+.cal-hist-filters select {
+  width: 100%;
+  min-height: 42px;
+  min-width: 0;
+}
+.cal-hist-table {
+  overflow-x: auto;
+}
+.cal-hist-table table {
+  width: 100%;
+  text-align: left;
+  border-collapse: collapse;
+}
+.cal-hist-table th,
+.cal-hist-table td {
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--line, #dce3ea);
+  vertical-align: middle;
+}
+.cal-hist-table td small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+}
+.cal-hist-state {
+  color: var(--text);
+  font-weight: 650;
+}
+.cal-hist-state.state-complete {
+  color: var(--green, #22794d);
+}
+.cal-hist-state.state-failed,
+.cal-hist-state.state-expired {
+  color: var(--red, #a63e3e);
+}
+.cal-hist-state.state-running,
+.cal-hist-state.state-review {
+  color: var(--blue, #376bac);
+}
+.cal-hist-actions {
+  margin-top: 1rem;
+}
+.cal-hist-lead {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.cal-hist-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+  gap: 15px;
+}
+.cal-hist-details dt {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+.cal-hist-details dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .cal-hist-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .cal-hist-table th,
+  .cal-hist-table td {
+    padding: 10px 5px;
+  }
+  .cal-hist-table table {
+    min-width: 640px;
+  }
+}

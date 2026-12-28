@@ -1,0 +1,233 @@
+{
+  "channel": {
+    "device": "LG002",
+    "relay": "RLY1",
+    "ct": "CT1"
+  },
+  "version": "55c4cce5-9355-4c8c-8e1b-ba74df3ac7c4",
+  "profile": {
+    "noise": 1.999841726804017,
+    "baseline": 26.05426374730465,
+    "statistics": {
+      "meanOff": 1.9978074750291956,
+      "meanOn": 26.029844702102356,
+      "medianOff": 1.999841726804017,
+      "medianOn": 26.05426374730465,
+      "offRange": 0.037577656854524744,
+      "onRange": 0.0737599208206774,
+      "separation": 23.965176041521826,
+      "separationToSpread": 23.965176041521826,
+      "quality": "High separation"
+    },
+    "offThreshold": 10.003971191409656,
+    "onThreshold": 17.992363205250264,
+    "referenceAmps": 1.46,
+    "amperesPerCount": 0.0562027000305112,
+    "context": {
+      "device": "LG002",
+      "relay": "RLY1",
+      "ct": "CT1",
+      "controllerId": 48,
+      "relayId": 48,
+      "sensorId": 23,
+      "circuitId": "10",
+      "hardwareConfigurationVersion": 1,
+      "bulbs": [
+        {
+          "id": 41,
+          "code": "TR-A-01",
+          "watts": 30
+        },
+        {
+          "id": 42,
+          "code": "TR-A-02",
+          "watts": 30
+        },
+        {
+          "id": 43,
+          "code": "TR-A-03",
+          "watts": 30
+        },
+        {
+          "id": 44,
+          "code": "TR-A-04",
+          "watts": 30
+        },
+        {
+          "id": 45,
+          "code": "TR-A-05",
+          "watts": 30
+        },
+        {
+          "id": 46,
+          "code": "TR-A-06",
+          "watts": 30
+        },
+        {
+          "id": 47,
+          "code": "TR-A-07",
+          "watts": 30
+        },
+        {
+          "id": 48,
+          "code": "TR-A-08",
+          "watts": 30
+        },
+        {
+          "id": 49,
+          "code": "TR-A-09",
+          "watts": 30
+        },
+        {
+          "id": 50,
+          "code": "TR-A-10",
+          "watts": 30
+        }
+      ]
+    },
+    "operator": "candela-review-moderator",
+    "profileVersion": "55c4cce5-9355-4c8c-8e1b-ba74df3ac7c4",
+    "offReadings": [
+      1.9780015207145225,
+      2.0155791775690473,
+      1.999841726804017
+    ],
+    "onReadings": [
+      26.05451513991155,
+      26.05426374730465,
+      25.980755219090874
+    ],
+    "source": "simulated",
+    "session": "55c4cce5-9355-4c8c-8e1b-ba74df3ac7c4",
+    "groupVersion": 1,
+    "conversion": "verified-reference",
+    "observations": [
+      {
+        "state": "OFF",
+        "confirmedAt": 1798467583429,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-7cec4d3c-00000007",
+        "capturedAt": 1798467592277,
+        "filteredRms": 1.9780015207145225
+      },
+      {
+        "state": "ON",
+        "confirmedAt": 1798467593525,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-7cec4d3c-00000009",
+        "capturedAt": 1798467603210,
+        "filteredRms": 26.05451513991155
+      },
+      {
+        "state": "OFF",
+        "confirmedAt": 1798467603627,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-7cec4d3c-0000000a",
+        "capturedAt": 1798467608679,
+        "filteredRms": 2.0155791775690473
+      },
+      {
+        "state": "ON",
+        "confirmedAt": 1798467613715,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-7cec4d3c-0000000c",
+        "capturedAt": 1798467619622,
+        "filteredRms": 26.05426374730465
+      },
+      {
+        "state": "OFF",
+        "confirmedAt": 1798467623789,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-7cec4d3c-0000000e",
+        "capturedAt": 1798467630563,
+        "filteredRms": 1.999841726804017
+      },
+      {
+        "state": "ON",
+        "confirmedAt": 1798467633999,
+        "operator": "candela-review-moderator",
+        "batchId": "00000001-7cec4d3c-00000010",
+        "capturedAt": 1798467641146,
+        "filteredRms": 25.980755219090874
+      }
+    ],
+    "completedAt": 1798467644195,
+    "detectedAmps": 1.4558563632327306,
+    "sensorCalibration": {
+      "version": "55c4cce5-9355-4c8c-8e1b-ba74df3ac7c4",
+      "device": "LG002",
+      "ct": "CT1",
+      "sensorId": 23,
+      "amperesPerCount": 0.0562027000305112,
+      "method": "verified-reference",
+      "referenceAmps": 1.46,
+      "completedAt": 1798467644195,
+      "operator": "candela-review-moderator",
+      "hardwareConfigurationVersion": 1
+    },
+    "circuitReference": {
+      "version": "55c4cce5-9355-4c8c-8e1b-ba74df3ac7c4",
+      "device": "LG002",
+      "relay": "RLY1",
+      "ct": "CT1",
+      "circuitId": "10",
+      "bulbs": [
+        {
+          "id": 41,
+          "code": "TR-A-01",
+          "watts": 30
+        },
+        {
+          "id": 42,
+          "code": "TR-A-02",
+          "watts": 30
+        },
+        {
+          "id": 43,
+          "code": "TR-A-03",
+          "watts": 30
+        },
+        {
+          "id": 44,
+          "code": "TR-A-04",
+          "watts": 30
+        },
+        {
+          "id": 45,
+          "code": "TR-A-05",
+          "watts": 30
+        },
+        {
+          "id": 46,
+          "code": "TR-A-06",
+          "watts": 30
+        },
+        {
+          "id": 47,
+          "code": "TR-A-07",
+          "watts": 30
+        },
+        {
+          "id": 48,
+          "code": "TR-A-08",
+          "watts": 30
+        },
+        {
+          "id": 49,
+          "code": "TR-A-09",
+          "watts": 30
+        },
+        {
+          "id": 50,
+          "code": "TR-A-10",
+          "watts": 30
+        }
+      ],
+      "referenceAmps": 1.46,
+      "groupVersion": 1,
+      "offThreshold": 10.003971191409656,
+      "onThreshold": 17.992363205250264,
+      "sensorVersion": "55c4cce5-9355-4c8c-8e1b-ba74df3ac7c4"
+    }
+  }
+}

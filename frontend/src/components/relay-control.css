@@ -1,0 +1,157 @@
+.light-control {
+  display: grid;
+  justify-items: start;
+  gap: 0.55rem;
+  align-content: start;
+}
+.light-control-icon {
+  color: #737b84;
+  fill: #d4d9dc;
+  stroke-width: 1.7;
+}
+.light-control-icon[data-lit="true"] {
+  color: #926600;
+  fill: #ffdc59;
+  filter: drop-shadow(0 0 7px #ffc52f99);
+}
+button.light-switch {
+  position: relative;
+  box-sizing: border-box;
+  width: 112px;
+  height: 52px;
+  border-radius: 40px;
+  background: #626c77;
+  color: white;
+  border: 2px solid transparent;
+  padding: 0;
+  font-size: 15px;
+  font-weight: 760;
+  line-height: 1;
+  box-shadow: inset 0 1px 3px #0002;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+button.light-switch[data-state="ON"] {
+  background: #137443;
+}
+button.light-switch:disabled {
+  cursor: default;
+  opacity: 0.71;
+}
+button.light-switch:focus-visible {
+  outline: 3px solid #2f73cc;
+  outline-offset: 4px;
+}
+.light-switch-knob {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  height: calc(100% - 8px);
+  aspect-ratio: 1;
+  background: white;
+  border-radius: 50%;
+  box-shadow: 0 2px 5px #0003;
+  transition:
+    left 0.2s,
+    transform 0.2s;
+}
+.light-switch[data-state="ON"] .light-switch-knob {
+  left: calc(100% - 4px);
+  transform: translateX(-100%);
+}
+.light-switch-on,
+.light-switch-off {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.light-switch-off {
+  right: 13%;
+}
+.light-switch-on {
+  left: 15%;
+}
+.light-switch[data-state="ON"] .light-switch-off,
+.light-switch:not([data-state="ON"]) .light-switch-on {
+  visibility: hidden;
+}
+.light-control-info {
+  display: grid;
+  gap: 0.13rem;
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+.light-control-status {
+  font-size: 1.05rem;
+  color: var(--text, #293544);
+}
+.light-control[data-tone="working"] .light-control-status {
+  color: #146c48;
+}
+.light-control[data-tone="attention"] .light-control-status {
+  color: #a75413;
+}
+.light-control[data-tone="busy"] .light-control-status {
+  color: #2268ad;
+}
+.light-control[data-tone="fault"] .light-control-status {
+  color: #b73734;
+}
+.light-control small,
+.light-control-audit {
+  font-size: 0.8rem;
+}
+.light-control-audit {
+  overflow-wrap: anywhere;
+}
+.light-control-audit summary {
+  cursor: pointer;
+}
+.light-control-audit ul {
+  padding-inline-start: 1.3em;
+}
+.light-control.compact {
+  gap: 0.22rem;
+}
+.light-control.compact .light-switch {
+  width: 88px;
+  height: 44px;
+  font-size: 13px;
+}
+.light-control.compact .light-control-status {
+  font-size: 0.88rem;
+}
+@media (prefers-reduced-motion: reduce) {
+  .light-switch,
+  .light-switch-knob {
+    transition: none !important;
+  }
+}
+
+.light-connection {
+  display: inline-flex;
+  gap: 0.4em;
+  align-items: center;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+.light-connection::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #c66a24;
+}
+.light-connection[data-online="true"]::before {
+  background: #1d8959;
+}
+.light-switch[data-state="unknown"] .light-switch-off {
+  visibility: hidden;
+}
+.light-switch[data-state="unknown"]::after {
+  content: "?";
+  position: absolute;
+  right: 20%;
+  top: 50%;
+  transform: translateY(-50%);
+}

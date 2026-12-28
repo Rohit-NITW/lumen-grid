@@ -1,3 +1,4 @@
+import {databaseHost, authHost} from './emulator-network.mjs';
 // Starts the real Node service with a temporary SQLite file and local Firebase emulators.
 import assert from 'node:assert/strict';
 import {verifyCtBench} from './ct-bench.mjs';
@@ -21,8 +22,8 @@ export async function verifyBackend({gateway, operator, rtdb}) {
   const proc=spawn(process.execPath,['--input-type=module','-e',"import {startStandalone} from './server.mjs';startStandalone({emulatedRelayTest:true});"],{
     cwd:fileURLToPath(new URL('../../Backend/',import.meta.url)),stdio:'inherit',
     env:{...process.env,PORT:String(port),GCLOUD_PROJECT:project,GOOGLE_CLOUD_PROJECT:project,
-      FIREBASE_DATABASE_URL:'https://'+project+'.firebaseio.com',FIREBASE_DATABASE_EMULATOR_HOST:'127.0.0.1:9000',
-      FIREBASE_AUTH_EMULATOR_HOST:'127.0.0.1:9099',STORE_PATH:join(temp,'test.sqlite'),
+      FIREBASE_DATABASE_URL:'https://'+project+'.firebaseio.com',FIREBASE_DATABASE_EMULATOR_HOST:databaseHost,
+      FIREBASE_AUTH_EMULATOR_HOST:authHost,STORE_PATH:join(temp,'test.sqlite'),
       CHANNELS_JSON:JSON.stringify([{device:'LG001',relay:'RLY1',ct:'CT1',ratedWatts:30,tariff:8,automaticCommissioned:true}])},
   });
   async function waitFor(check,description) {

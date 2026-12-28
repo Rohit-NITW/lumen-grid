@@ -36,7 +36,7 @@ export async function verifyCtBench({root,headers,rtdb,token,frame,waitFor}){
   }
   const result=await (await fetch(root,{headers})).json();
   assert.equal(result.session.status,'complete');assert.equal(result.gateway.output,'DISABLED');
-  assert.equal(result.profile.referenceAmps,null);assert.equal(result.profile.source,'operator-observed');
+  assert.equal(result.profile.referenceAmps,null);assert.equal(result.profile.source,'simulated');
   assert.deepEqual(result.profile.observations.map(({state,batchId,capturedAt})=>({state,batchId,capturedAt})),acceptedWindows);
   assert.equal(result.rows[0].amps,null);
   console.log('Externally labelled TEST/DISABLED bench persisted six matching states, waveform IDs and capture timestamps with no relay command written.');

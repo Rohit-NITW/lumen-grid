@@ -2,6 +2,8 @@
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 cd "$REVIEW_DATA"
+# Each simulated channel validates 400 ADC samples per upload.
+export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:--Xms128m -Xmx2048m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -XX:ActiveProcessorCount=4}"
 if [ ! -s "$REVIEW_DATA/rules.json" ]; then python3 "$REVIEW_ROOT/scripts/review/prepare-rules.py"; fi
 cat >firebase.json <<'JSON'
 {"database":[{"instance":"demo-candela-platform","rules":"rules.json"}],"emulators":{"singleProjectMode":true,"auth":{"host":"127.0.0.1","port":9200},"database":{"host":"127.0.0.1","port":9101},"hub":{"host":"127.0.0.1","port":4454},"logging":{"host":"127.0.0.1","port":4554},"ui":{"enabled":false}}}

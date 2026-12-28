@@ -1,0 +1,59 @@
+.history-periods,
+.history-curves {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.history-periods button,
+.history-periods select {
+  min-height: 44px;
+  border: 1px solid var(--border, #cdd7df);
+  color: inherit;
+  background: transparent;
+  border-radius: 8px;
+  padding: 0.45rem 0.75rem;
+  font: inherit;
+  cursor: pointer;
+}
+.history-periods button[aria-pressed="true"] {
+  background: #175a72;
+  border-color: #175a72;
+  color: #fff;
+}
+.history-range {
+  display: grid;
+  gap: 0.6rem;
+}
+.history-curves {
+  border: 0;
+  padding: 0;
+  margin: 0.7rem 0;
+}
+.history-curves legend {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.history-curves label {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  gap: 0.35rem;
+  padding-right: 0.75rem;
+}
+.history-curves input[type="checkbox"] {
+  min-width: 1rem;
+  width: 1rem;
+  height: 1rem;
+  min-height: 0;
+  margin: 0;
+}
+.history-source {
+  font-weight: 600;
+  color: #13634d;
+}
+[data-theme="dark"] .history-source {
+  color: #9fe1cf;
+}
+/* The chart library redraws on ResizeObserver notification after layout. */
+.electrical-report .report-chart { overflow: clip; }

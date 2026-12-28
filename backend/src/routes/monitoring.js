@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { circuitAnalytics } from "../services/fleet-electrical.js";
 import { bulbOverview } from "../services/bulb-overview.js";
 import { z } from "zod";
 import { Op, QueryTypes } from "sequelize";
@@ -237,6 +238,9 @@ monitoringRouter.get(
 );
 monitoringRouter.get("/electricity/cost-summary", async (req, res) =>
   res.json(await summaryData(req.query)),
+);
+monitoringRouter.get("/analytics/circuits", permit("monitor"), async (req,res) =>
+  res.json(await circuitAnalytics(req.query)),
 );
 monitoringRouter.get("/analytics/consumption", async (req, res) =>
   res.json(await analytics(req.query)),

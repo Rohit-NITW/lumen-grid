@@ -112,8 +112,9 @@ export function StatusChart({ summary }) {
   const data = [
     { name: "On", value: s.bulbs_on || 0, color: "#13b981" },
     { name: "Off", value: s.bulbs_off || 0, color: "#dfe5ee" },
+    ...(s.possible ? [{ name:"Possible fault", value:s.possible, color:"#bc6128" }] : []),
     ...(s.bulbs_unknown
-      ? [{ name: "Unknown", value: s.bulbs_unknown, color: "#f5b942" }]
+      ? [{ name: "Unknown", value: s.bulbs_unknown, color: "#8895a4" }]
       : []),
   ];
   return (

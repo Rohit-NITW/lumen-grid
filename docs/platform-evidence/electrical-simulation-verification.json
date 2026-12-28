@@ -1,0 +1,344 @@
+{
+  "environment": "Local LumenGrid review simulator; virtual receiver output DISABLED",
+  "recorded": "2026-12-28T17:19:06.628Z",
+  "activeProfileSource": "operator-calibrated simulation",
+  "referenceUnits": "A",
+  "workflow": "Changed only the local simulation fault from normal to partial and back to normal. No switch commands, calibration changes or inventory edits.",
+  "details": {
+    "channel": {
+      "device": "LG002",
+      "relay": "RLY1",
+      "ct": "CT1"
+    },
+    "initialFault": "normal",
+    "profile": "2782e160-aa67-4dd7-9f9e-a234de30d98b",
+    "initialMeasuredA": 1.4570709746867787,
+    "referenceA": 1.46,
+    "perBulbA": 0.146,
+    "initialState": "ON",
+    "samples": [
+      {
+        "at": "2026-12-28T17:10:22.898Z",
+        "amps": 1.4570709746867787,
+        "volts": 230.1075689793823,
+        "watts": 300,
+        "source": "simulated-meter",
+        "working": 10,
+        "possibleFailed": 0,
+        "reduction": 0.2006181721384422,
+        "confidence": "Estimate from stable circuit readings"
+      },
+      {
+        "at": "2026-12-28T17:11:08.019Z",
+        "amps": 1.1630324385543518,
+        "volts": 230.12256943078071,
+        "watts": 240,
+        "source": "simulated-meter",
+        "working": null,
+        "possibleFailed": null,
+        "reduction": 20.340243934633435,
+        "confidence": "Abnormal current detected – inspection required."
+      },
+      {
+        "at": "2026-12-28T17:11:53.154Z",
+        "amps": 0.03144046045054545,
+        "volts": 230.1374241541339,
+        "watts": 0,
+        "source": "simulated-meter",
+        "working": null,
+        "possibleFailed": null,
+        "reduction": null,
+        "confidence": "Aggregate current only"
+      },
+      {
+        "at": "2026-12-28T17:12:38.275Z",
+        "amps": 0.03328835877790846,
+        "volts": 230.1521154880251,
+        "watts": 0,
+        "source": "simulated-meter",
+        "working": null,
+        "possibleFailed": null,
+        "reduction": null,
+        "confidence": "Aggregate current only"
+      },
+      {
+        "at": "2026-12-28T17:13:23.390Z",
+        "amps": 0.03018948805108464,
+        "volts": 230.16662596529827,
+        "watts": 0,
+        "source": "simulated-meter",
+        "working": null,
+        "possibleFailed": null,
+        "reduction": null,
+        "confidence": "Aggregate current only"
+      },
+      {
+        "at": "2026-12-28T17:14:08.504Z",
+        "amps": 0.028821763390945703,
+        "volts": 230.1809383338256,
+        "watts": 0,
+        "source": "simulated-meter",
+        "working": null,
+        "possibleFailed": null,
+        "reduction": null,
+        "confidence": "Aggregate current only"
+      },
+      {
+        "at": "2026-12-28T17:14:53.629Z",
+        "amps": 1.1644092574831548,
+        "volts": 230.1950355770192,
+        "watts": 240,
+        "source": "simulated-meter",
+        "working": null,
+        "possibleFailed": null,
+        "reduction": 20.245941268277065,
+        "confidence": "Abnormal current detected – inspection required."
+      },
+      {
+        "at": "2026-12-28T17:15:38.769Z",
+        "amps": 1.1644085357664964,
+        "volts": 230.20890093406297,
+        "watts": 240,
+        "source": "simulated-meter",
+        "working": null,
+        "possibleFailed": null,
+        "reduction": 20.245990700924903,
+        "confidence": "Abnormal current detected – inspection required."
+      },
+      {
+        "at": "2026-12-28T17:16:23.973Z",
+        "amps": 1.1629632235335352,
+        "volts": 230.22251791984013,
+        "watts": 240,
+        "source": "simulated-meter",
+        "working": 8,
+        "possibleFailed": 2,
+        "reduction": 20.344984689483887,
+        "confidence": "Estimate from stable circuit readings"
+      }
+    ],
+    "healthyMeasuredA": 1.4570709746867787,
+    "detectedAt": "2026-12-28T17:16:29.472Z",
+    "recovery": {
+      "at": "2026-12-28T17:18:41.591Z",
+      "observed": "ON",
+      "fault": "normal",
+      "amps": 1.4487700159864605,
+      "estimatedWorking": 10,
+      "estimatedFailed": 0
+    },
+    "recoverySamples": [
+      {
+        "at": "2026-12-28T17:17:09.147Z",
+        "id": "00000001-4c3830a5-00000010",
+        "amps": 1.4573973400713196,
+        "volts": 230.2358703445331,
+        "watts": 300,
+        "source": "simulated-meter",
+        "intended": "ON"
+      },
+      {
+        "at": "2026-12-28T17:17:54.313Z",
+        "id": "00000001-4c3830a5-00000011",
+        "amps": 1.4518372226252707,
+        "volts": 230.24894233287245,
+        "watts": 300,
+        "source": "simulated-meter",
+        "intended": "ON"
+      },
+      {
+        "at": "2026-12-28T17:18:39.472Z",
+        "id": "00000001-4c3830a5-00000012",
+        "amps": 1.4487700159864605,
+        "volts": 230.26171834301132,
+        "watts": 300,
+        "source": "simulated-meter",
+        "intended": "ON"
+      }
+    ]
+  },
+  "incidents": [
+    {
+      "id": "83",
+      "openedAt": "2026-12-28T17:14:57.996Z",
+      "recoveredAt": "2026-12-28T17:18:39.854Z",
+      "message": "Possible failed lights: 2",
+      "estimated": 2,
+      "working": 8
+    }
+  ],
+  "tickets": [
+    {
+      "id": "36",
+      "incident": "83",
+      "status": "open",
+      "affectedEstimate": "2"
+    }
+  ],
+  "reportPerformance": {
+    "today": {
+      "ms": 571,
+      "count": 41,
+      "sources": 38,
+      "kwh": 135.44568225833268,
+      "cost": 1083.5654580666614,
+      "coverage": 91.5006817939837,
+      "samples": 69348,
+      "methods": [
+        "rated-load",
+        "simulated-meter"
+      ],
+      "bins": 0
+    },
+    "week": {
+      "ms": 2215,
+      "count": 41,
+      "sources": 38,
+      "kwh": 1010.4481822583313,
+      "cost": 8083.58545806665,
+      "coverage": 92.48668669114353,
+      "samples": 397596,
+      "methods": [
+        "rated-load",
+        "simulated-meter"
+      ],
+      "bins": 7
+    },
+    "month-summary": {
+      "ms": 5995,
+      "count": 41,
+      "sources": 38,
+      "kwh": 4072.8731822573795,
+      "cost": 32582.985458059036,
+      "coverage": 92.60360117415804,
+      "samples": 1546464,
+      "methods": [
+        "rated-load",
+        "simulated-meter"
+      ],
+      "bins": 0
+    },
+    "threeHomeRequestsMs": 5995,
+    "cold-today": {
+      "ms": 345,
+      "count": 41,
+      "sources": 38,
+      "kwh": 135.47378133888824,
+      "cost": 1083.790250711106,
+      "coverage": 91.51921412505101,
+      "samples": 69364,
+      "methods": [
+        "rated-load",
+        "simulated-meter"
+      ],
+      "bins": 0
+    },
+    "cold-week": {
+      "ms": 1872,
+      "count": 41,
+      "sources": 38,
+      "kwh": 1010.4762813388868,
+      "cost": 8083.810250711094,
+      "coverage": 92.48920523059448,
+      "samples": 397612,
+      "methods": [
+        "rated-load",
+        "simulated-meter"
+      ],
+      "bins": 7
+    },
+    "cold-month": {
+      "ms": 6111,
+      "count": 41,
+      "sources": 38,
+      "kwh": 4072.9012813379354,
+      "cost": 32583.210250703483,
+      "coverage": 92.60422699848334,
+      "samples": 1546480,
+      "methods": [
+        "rated-load",
+        "simulated-meter"
+      ],
+      "bins": 0
+    },
+    "threeColdRequestsMs": 6112,
+    "month": {
+      "ms": 6305,
+      "count": 41,
+      "sources": 38,
+      "kwh": 4072.9166885416867,
+      "cost": 32583.333508333493,
+      "coverage": 92.6041729189688,
+      "samples": 1546491,
+      "methods": [
+        "rated-load",
+        "simulated-meter"
+      ],
+      "bins": 28
+    },
+    "yesterday": {
+      "ms": 219,
+      "count": 41,
+      "sources": 38,
+      "kwh": 145.8145000000002,
+      "cost": 1166.5160000000017,
+      "coverage": 92.64227642276423,
+      "samples": 54708,
+      "methods": [
+        "rated-load"
+      ],
+      "bins": 24
+    },
+    "year": {
+      "ms": 6407,
+      "count": 41,
+      "sources": 38,
+      "kwh": 4391.386698873848,
+      "cost": 35131.093590990786,
+      "coverage": 7.7032393042722385,
+      "samples": 1664699,
+      "methods": [
+        "rated-load",
+        "simulated-meter"
+      ],
+      "bins": 0
+    },
+    "hierarchy": {
+      "ms": 173,
+      "count": 1,
+      "sources": 1,
+      "kwh": 98.7684883333319,
+      "cost": 790.1479066666552,
+      "coverage": 99.91174993528782,
+      "samples": 40697,
+      "methods": [
+        "rated-load",
+        "simulated-meter"
+      ],
+      "bins": 28
+    },
+    "second-circuit": {
+      "ms": 162,
+      "count": 1,
+      "sources": 1,
+      "kwh": 59.36298469999918,
+      "cost": 474.90387759999345,
+      "coverage": 99.91339148085848,
+      "samples": 40676,
+      "methods": [
+        "rated-load",
+        "simulated-meter"
+      ],
+      "bins": 28
+    }
+  },
+  "reportChecks": [
+    "Two individual circuit allocations matched the same fixed fleet interval.",
+    "The three cold requests used unique fixed epoch bounds for today, month and seven days.",
+    "A custom date range over the one-year limit returned HTTP 400."
+  ],
+  "exportChecks": [
+    "Isolated browser UI: organisation, location, division, controller and relay filters; voltage graph; Hindi and Telugu.",
+    "CSV decoded; all OOXML parts passed ZIP integrity; native PDFKit opened all three downloadable PDF pages."
+  ]
+}

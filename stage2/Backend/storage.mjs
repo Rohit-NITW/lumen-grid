@@ -1,6 +1,8 @@
+import { meterObservation } from "./circuit-meter.mjs";
+import { bindMeasurementSource } from "./measurement-source.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { calibrate, classify, waveform } from "./signal.mjs";
+import { calibrate, classify, waveform, reportedSignal } from "./signal.mjs";
 
 export const validKey = (x) =>
   typeof x === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(x);
@@ -12,22 +14,53 @@ function clientError(message, status = 400) {
 export { clientError };
 
 export class Storage {
-  constructor(file, now = Date.now) {
+  constructor(file, now = Date.now, { source, recover = true } = {}) {
+    this.source = source;
+    this.filePath = file;
     this.now = now;
     this.upgraded = new Set();
     this.db = new DatabaseSync(file);
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS telemetry(channel TEXT,id TEXT,time INTEGER,rms REAL,state TEXT,amps REAL,body TEXT,PRIMARY KEY(channel,id));
       CREATE INDEX IF NOT EXISTS by_time ON telemetry(channel,time,id);
+      CREATE INDEX IF NOT EXISTS expiring_waveforms ON telemetry(time) WHERE body IS NOT NULL;
       CREATE TABLE IF NOT EXISTS intervals(channel TEXT,id TEXT,time INTEGER,kwh REAL,cost REAL,PRIMARY KEY(channel,id));
       CREATE TABLE IF NOT EXISTS alerts(channel TEXT,id TEXT,time INTEGER,message TEXT,PRIMARY KEY(channel,id));
+      CREATE TABLE IF NOT EXISTS review_faults(channel TEXT PRIMARY KEY,fault TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS relay_history(channel TEXT,command_id TEXT,issued INTEGER,actor TEXT,state TEXT,mode TEXT,ack TEXT,ack_at INTEGER,PRIMARY KEY(channel,command_id));
+      CREATE INDEX IF NOT EXISTS relay_history_time ON relay_history(channel,issued);
       CREATE TABLE IF NOT EXISTS calibration(channel TEXT PRIMARY KEY,body TEXT);
       CREATE TABLE IF NOT EXISTS profiles(channel TEXT,version TEXT,body TEXT,PRIMARY KEY(channel,version));
       CREATE TABLE IF NOT EXISTS active(channel TEXT PRIMARY KEY,version TEXT);
+      CREATE TABLE IF NOT EXISTS sensor_calibration_versions(device TEXT NOT NULL,sensor TEXT NOT NULL,version TEXT NOT NULL,body TEXT NOT NULL,
+        PRIMARY KEY(device,sensor,version));
+      CREATE TABLE IF NOT EXISTS circuit_reference_versions(channel TEXT NOT NULL,version TEXT NOT NULL,body TEXT NOT NULL,
+        PRIMARY KEY(channel,version));
+      CREATE TABLE IF NOT EXISTS circuit_meter_samples(channel TEXT NOT NULL,id TEXT NOT NULL,time INTEGER NOT NULL,volts REAL NOT NULL,factor REAL,watts REAL,intended TEXT,stable INTEGER NOT NULL,source TEXT NOT NULL,voltage_at INTEGER,PRIMARY KEY(channel,id));
+      CREATE INDEX IF NOT EXISTS meter_by_time ON circuit_meter_samples(channel,time);
       CREATE TABLE IF NOT EXISTS captures(channel TEXT,id TEXT,hash TEXT,received INTEGER,known INTEGER,boot TEXT,watts REAL,tariff REAL,profile TEXT,signal TEXT,output TEXT,PRIMARY KEY(channel,id));
+      CREATE INDEX IF NOT EXISTS recent_gateway_boots ON captures(channel,received,boot) WHERE known=1;
       CREATE TABLE IF NOT EXISTS profile_changes(channel TEXT,changed INTEGER,version TEXT);
       CREATE INDEX IF NOT EXISTS profile_change_time ON profile_changes(channel,changed);
       INSERT INTO profile_changes SELECT channel,0,version FROM active WHERE channel NOT IN(SELECT channel FROM profile_changes);`);
+    // A calibration row is replaced as each new session starts. Preserve terminal
+    // attempts, including cancellations and failures, in the same SQLite write.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS calibration_attempts(
+        channel TEXT NOT NULL,id TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(channel,id));
+      CREATE TRIGGER IF NOT EXISTS journal_calibration_attempt AFTER INSERT ON calibration
+      WHEN json_extract(NEW.body,'$.id') IS NOT NULL AND json_extract(NEW.body,'$.status') <> 'running'
+      BEGIN
+        INSERT OR REPLACE INTO calibration_attempts(channel,id,body)
+          VALUES(NEW.channel,json_extract(NEW.body,'$.id'),NEW.body);
+      END;
+      INSERT OR IGNORE INTO calibration_attempts
+        SELECT channel,json_extract(body,'$.id'),body FROM calibration
+        WHERE json_extract(body,'$.id') IS NOT NULL AND json_extract(body,'$.status') <> 'running';`);
+    if (source) {
+      try { bindMeasurementSource(this, source); }
+      catch (error) { this.db.close(); throw error; }
+    }
+    if (!recover) return;
     // A process restart invalidates an automatic command coordinator's intent.
     for (const row of this.all("SELECT channel,body FROM calibration")) {
       const s = readJSON(row);
@@ -68,12 +101,15 @@ export class Storage {
     );
     if (s?.status === "running" && s.expires <= this.now()) {
       s.status = "expired";
+      s.message = "Calibration timed out. Check the connection and start again.";
       s.armed = null;
       this.save(k, s);
     }
     return s;
   }
   save(k, s) {
+    if (["complete", "failed", "cancelled", "expired"].includes(s.status) && !s.finishedAt)
+      s.finishedAt = this.now();
     this.run(
       "INSERT OR REPLACE INTO calibration VALUES(?,?)",
       k,
@@ -85,6 +121,42 @@ export class Storage {
     s.armed = null;
     s.message = message;
     this.save(k, s);
+  }
+  commitProfile(k, version, profile) {
+    const [device,relay,ct]=k.split("/");
+    const context=profile.context;
+    const bulbs = context?.bulbs || [];
+    const common = bulbs.length && bulbs.every(b => b.type && b.type === bulbs[0].type && Number(b.watts) === Number(bulbs[0].watts));
+    const offsets = (profile.observations || []).map(o=>o.offset).filter(Number.isFinite);
+    const tolerance = (context?.tolerancePct ?? 15) / 100;
+    const sensor = profile.amperesPerCount == null ? null : {
+      version, device, ct, sensorId:context?.sensorId ?? null, amperesPerCount:profile.amperesPerCount,
+      adcOffset:offsets.length ? offsets.reduce((a,b)=>a+b,0)/offsets.length : null,
+      noiseRmsCounts:profile.noise, repeatabilityCounts:profile.statistics?.onRange ?? null,
+      minimumResolvableChangeAmps:profile.amperesPerCount*Math.max(0.5,(profile.statistics?.offRange ?? 0)/2,(profile.statistics?.onRange ?? 0)/2),
+      absoluteAccuracyAmps:null, method:profile.conversion, referenceAmps:profile.referenceAmps, completedAt:profile.completedAt,
+      operator:profile.operator, hardwareConfigurationVersion:context?.hardwareConfigurationVersion ?? null,
+    };
+    const circuit = {version,device,relay,ct,circuitId:context?.circuitId ?? null,bulbs:context?.bulbs ?? [],
+      installedBulbs:bulbs.length, commonWatts:common ? Number(bulbs[0].watts) : null,
+      healthyCurrentPerBulb:common && profile.referenceAmps > 0 ? profile.referenceAmps/bulbs.length : null,
+      referenceVoltage:context?.referenceVoltage ?? null, voltageAt:context?.voltageAt ?? null,
+      expectedRangeAmps:profile.referenceAmps>0 ? [profile.referenceAmps*(1-tolerance),profile.referenceAmps*(1+tolerance)] : null,
+      referenceAmps:profile.referenceAmps,groupVersion:profile.groupVersion,
+      offThreshold:profile.offThreshold,onThreshold:profile.onThreshold,sensorVersion:sensor?.version ?? null};
+    profile.sensorCalibration = sensor;
+    profile.circuitReference = circuit;
+    this.db.exec("SAVEPOINT save_calibration_profile");
+    try {
+      if(sensor) this.run("INSERT INTO sensor_calibration_versions VALUES(?,?,?,?)",device,ct,version,JSON.stringify(sensor));
+      this.run("INSERT INTO circuit_reference_versions VALUES(?,?,?)",k,version,JSON.stringify(circuit));
+      this.run("INSERT INTO profiles VALUES(?,?,?)",k,version,JSON.stringify(profile));
+      this.activate(k,version);
+      this.db.exec("RELEASE save_calibration_profile");
+    } catch(error) {
+      this.db.exec("ROLLBACK TO save_calibration_profile; RELEASE save_calibration_profile");
+      throw error;
+    }
   }
   activate(k, version) {
     this.run("INSERT OR REPLACE INTO active VALUES(?,?)", k, version);
@@ -103,7 +175,27 @@ export class Storage {
       ),
     );
   }
+  activeTargets() {
+    // Re-read through session() so an expired record cannot keep an operator locked out.
+    return this.all("SELECT channel FROM calibration WHERE json_extract(body,'$.status')='running'")
+      .map(({channel}) => ({ channel, session: this.session(channel) }))
+      .filter(({session}) => session?.status === "running");
+  }
+  conflictingTarget(k, operator) {
+    const [device, relay, ct] = k.split("/");
+    return this.activeTargets().find(({channel,session}) => {
+      if (channel === k) return false;
+      const [otherDevice, otherRelay, otherCt] = channel.split("/");
+      return (operator != null && session.operator === operator) ||
+        (otherDevice === device && (otherRelay === relay || otherCt === ct));
+    });
+  }
   start(k, options, uid, gateway) {
+    return this.tx(() => this.startExclusive(k, options, uid, gateway));
+  }
+  startExclusive(k, options, uid, gateway) {
+    if (this.conflictingTarget(k, uid))
+      throw clientError("Stop the other active calibration before starting this circuit.", 409);
     if (["running", "review"].includes(this.session(k)?.status))
       throw clientError("Calibration already active", 409);
     const observed = options.mode === "observed";
@@ -131,8 +223,12 @@ export class Storage {
     this.save(k, {
       id: randomUUID(),
       operator: uid,
+      context: options.context ?? null,
       mode: options.mode || "guided",
       reviewProfile: options.reviewProfile === true,
+      reviewAuto: options.reviewAuto === true,
+      simulated: this.source ? this.source === "simulation" : options.simulated === true,
+      ...(options.supervised ? { supervisionUntil: this.now() + 45000 } : {}),
       observations: [],
       gatewaySession: gateway.session,
       started: this.now(),
@@ -194,10 +290,10 @@ export class Storage {
       !timeKnown ||
       s?.status !== "running" ||
       !s.armed ||
-      (b.bootId && !s.gatewaySession?.startsWith(b.bootId + "-")) ||
+      (!b.bootId || !s.gatewaySession?.startsWith(b.bootId + "-")) ||
       b.timestamp < s.armed ||
+      b.timestamp > this.now() ||
       this.now() - b.timestamp > 90000 ||
-      (s.mode === "observed" && !b.bootId) ||
       b.output !== (s.mode === "observed" ? "DISABLED" : s.expect)
     )
       return;
@@ -253,6 +349,12 @@ export class Storage {
       observation.batchId = b.batchId;
       observation.capturedAt = b.timestamp;
       observation.filteredRms = rms;
+      observation.offset = Number.isFinite(signal.offset) ? signal.offset : null;
+    } else {
+      s.observations.push({
+        state: s.expect, batchId: b.batchId, capturedAt: b.timestamp,
+        filteredRms: rms, offset: Number.isFinite(signal.offset) ? signal.offset : null, commandId: s.commandId ?? s.armCommand ?? null,
+      });
     }
     (s.expect === "ON" ? s.on : s.off).push(rms);
     s.windows = [];
@@ -261,8 +363,13 @@ export class Storage {
     if (s.on.length === 3) {
       try {
         const profile = calibrate(s.off, s.on, s.reference);
+        profile.context = s.context ?? null;
+        profile.operator = s.operator;
+        profile.profileVersion = s.id;
+        profile.offReadings = s.off;
+        profile.onReadings = s.on;
         profile.source =
-          s.mode === "observed" ? "operator-observed" : "reported-relay-output";
+          s.simulated ? "simulated" : s.mode === "observed" ? "operator-observed" : "reported-relay-output";
         profile.session = s.id;
         profile.groupVersion = s.groupVersion ?? null;
         if (s.scale) {
@@ -272,18 +379,16 @@ export class Storage {
         } else
           profile.conversion =
             s.reference == null ? "relative" : "verified-reference";
-        if (s.mode === "observed") profile.observations = s.observations;
+        profile.observations = s.observations;
+        profile.completedAt = this.now();
+        const lastRms = s.observations.at(-1).filteredRms;
+        profile.detectedAmps = profile.amperesPerCount == null ? null :
+          Math.sqrt(Math.max(0, lastRms ** 2 - profile.noise ** 2)) * profile.amperesPerCount;
         if (s.reviewProfile) {
           s.candidate = profile;
           s.status = "review";
         } else {
-          this.run(
-            "INSERT INTO profiles VALUES(?,?,?)",
-            k,
-            s.id,
-            JSON.stringify(profile),
-          );
-          this.activate(k, s.id);
+          this.commitProfile(k,s.id,profile);
           s.status = "complete";
         }
       } catch (e) {
@@ -378,8 +483,9 @@ export class Storage {
         : b.timestamp !== 0)
     )
       throw clientError("Invalid acquisition time");
+    const summary=b.signal===undefined ? null : reportedSignal(b);
     const digest = createHash("sha256")
-      .update(JSON.stringify(b, Object.keys(b).sort()))
+      .update(JSON.stringify(b, Object.keys(b).sort()) + (summary ? JSON.stringify(summary) : ""))
       .digest("hex");
     this.upgradeLegacy(c);
     const existing = this.one(
@@ -420,7 +526,7 @@ export class Storage {
         throw clientError("Conflicting batch ID", 409);
       return existing.received;
     }
-    const signal = waveform(b);
+    const signal = summary ?? waveform(b);
     return this.tx(() => {
       // A milestone database may already contain the snapshot without an acknowledgement.
       if (
@@ -430,7 +536,7 @@ export class Storage {
           b.batchId,
         )
       ) {
-        this.capture(k, b, signal, known);
+        if (!summary) this.capture(k, b, signal, known);
         this.run(
           "INSERT INTO telemetry VALUES(?,?,?,?,?,?,?)",
           k,
@@ -473,6 +579,9 @@ export class Storage {
         JSON.stringify(signal),
         b.output,
       );
+      if (known && c.supplyVoltage > 0) meterObservation(this,k,b.batchId,b.timestamp,{
+        volts:c.supplyVoltage,factor:c.powerFactor,voltageAt:c.voltageAt,source:"configured"
+      });
       this.reconcile(k, b.batchId);
       return now;
     });
@@ -526,22 +635,17 @@ export class Storage {
         row.id,
       );
       this.run("DELETE FROM intervals WHERE channel=? AND id=?", k, row.id);
-      if (
-        continuous &&
-        elapsed > 0 &&
-        ["ON", "OFF"].includes(previous.state) &&
-        previous.watts > 0
-      ) {
-        const kwh =
-          previous.state === "ON" ? (previous.watts * elapsed) / 3600000000 : 0;
-        this.run(
-          "INSERT INTO intervals VALUES(?,?,?,?,?)",
-          k,
-          row.id,
-          row.time,
-          kwh,
-          previous.tariff == null ? null : kwh * previous.tariff,
-        );
+      if (continuous && elapsed > 0) {
+        const meter = this.one("SELECT volts,factor,watts FROM circuit_meter_samples WHERE channel=? AND id=?",k,previous.id);
+        let watts=meter?.watts ?? null;
+        if(watts==null && meter?.factor!=null && previous.amps!=null) watts=meter.volts*previous.amps*meter.factor;
+        if(watts==null && previous.watts>0 && ["ON","OFF"].includes(previous.state))
+          watts=previous.state==="ON" ? previous.watts : 0;
+        if(watts!=null) {
+          const kwh=watts*elapsed/3600000000;
+          this.run("INSERT INTO intervals VALUES(?,?,?,?,?)",k,row.id,row.time,kwh,
+            previous.tariff==null ? null : kwh*previous.tariff);
+        }
       }
       if (signal) {
         this.run("DELETE FROM alerts WHERE channel=? AND id=?", k, row.id);
@@ -564,7 +668,7 @@ export class Storage {
           );
       }
       if (!meta.known || (i >= 1 && result.state === row.state)) break;
-      previous = { ...row, ...meta, state: result.state };
+      previous = { ...row, ...meta, state: result.state, amps:result.amps };
       row = this.one(
         `SELECT t.* FROM telemetry t LEFT JOIN captures c USING(channel,id) WHERE channel=?
         AND (time,id)>(?,?) AND coalesce(c.known,1)=1 ORDER BY time,id LIMIT 1`,
@@ -575,9 +679,12 @@ export class Storage {
     }
   }
   releaseRaw() {
+    const now=this.now();
+    if(now < (this.nextPrune ?? 0)) return;
+    this.nextPrune=now+60000;
     this.run(
       "UPDATE telemetry SET body=NULL WHERE body IS NOT NULL AND time<?",
-      this.now() - 86400000,
+      now - 86400000,
     );
   }
   history(k, query = {}, limit = 120) {
@@ -597,6 +704,12 @@ export class Storage {
       beforeId,
       limit,
     );
+  }
+  latestObservation(k) {
+    const sample=this.one(`SELECT t.id,t.time,t.rms,t.state,t.amps,c.output,c.boot,c.known,c.known AS timeKnown,c.received,c.signal
+      FROM telemetry t JOIN captures c USING(channel,id) WHERE t.channel=? ORDER BY t.time DESC,t.id DESC LIMIT 1`,k);
+    if(sample?.signal) sample.signal=JSON.parse(sample.signal);
+    return sample;
   }
   overview(k) {
     return {

@@ -1,3 +1,5 @@
+import { getStage2Storage } from "./stage2-store.js";
+import { controlGroupLock } from "./faults.js";
 import { physicalPermission } from "../../../stage2/Backend/commissioning.mjs";
 import { QueryTypes } from "sequelize";
 import { sequelize } from "../config/database.js";
@@ -12,10 +14,11 @@ export const query = (sql, bind = [], transaction) =>
 export const exec = (sql, bind = [], transaction) =>
   sequelize.query(sql, { bind, transaction });
 export const groupList = () =>
-  query(`SELECT r.id,r.name,r.relay_key,r.ct_key,r.review_required,c.device_id,c.name AS controller_name,c.kind AS controller_kind,d.id AS division_id,d.division_name,d.location_id,
+  query(`SELECT r.id,r.name,r.relay_key,r.ct_key,r.review_required,r.controller_id,
+ EXISTS(SELECT 1 FROM equipment_relays peer WHERE peer.controller_id=r.controller_id AND peer.ct_key=r.ct_key AND peer.id<>r.id) AS sensor_shared,c.device_id,c.name AS controller_name,c.kind AS controller_kind,d.id AS division_id,d.division_name,d.location_id,
  coalesce(t.bulb_count,0)::int AS bulb_count,coalesce(t.installed_watts,0)::float8 AS watts
  FROM equipment_relays r JOIN equipment_controllers c ON c.id=r.controller_id JOIN divisions d ON d.id=r.division_id
- LEFT JOIN equipment_group_totals t ON t.group_id=r.id ORDER BY d.location_id,c.id,r.id`);
+ LEFT JOIN equipment_group_totals t ON t.group_id=r.id WHERE c.archived_at IS NULL ORDER BY d.location_id,c.id,r.id`);
 export async function siteFor(id) {
   return (
     (
@@ -107,12 +110,21 @@ export async function closeAutomationTransport() {
   appInstance = null;
   if (target) await requireStage2("firebase-admin/app").deleteApp(target);
 }
-export async function savedGroups() {
-  return query(`WITH candidates(group_id) AS (
-    SELECT group_id FROM automation_delivery UNION SELECT group_id FROM equipment_maintenance
-    UNION SELECT group_id FROM automation_overrides WHERE cancelled_at IS NULL AND (expires_at IS NULL OR expires_at>now()))
-    SELECT c.group_id,d.version_id,d.generation,d.fingerprint,d.receipt,d.last_try,d.last_error,d.attempts,v.payload
-    FROM candidates c LEFT JOIN automation_delivery d USING(group_id) LEFT JOIN automation_versions v ON v.id=d.version_id`);
+export async function savedGroups(groupId = null, transaction) {
+  return query(`SELECT r.id AS group_id,d.version_id,d.generation,d.fingerprint,d.receipt,d.last_try,d.last_error,d.attempts,
+      coalesce(cr.payload,v.payload,ct.payload,dv.payload,lc.payload) AS payload,
+      CASE WHEN cr.id IS NOT NULL THEN cr.mode WHEN v.id IS NOT NULL THEN 'custom'
+        ELSE coalesce(ct.mode,dv.mode,lc.mode,'manual') END AS policy_mode,
+      CASE WHEN cr.id IS NOT NULL OR v.id IS NOT NULL THEN 'circuit'
+        WHEN ct.id IS NOT NULL THEN 'controller' WHEN dv.id IS NOT NULL THEN 'division'
+        WHEN lc.id IS NOT NULL THEN 'location' END AS policy_scope
+    FROM equipment_relays r JOIN equipment_controllers c ON c.id=r.controller_id JOIN divisions b ON b.id=r.division_id
+    LEFT JOIN automation_delivery d ON d.group_id=r.id LEFT JOIN automation_versions v ON v.id=d.version_id
+    LEFT JOIN automation_scope_policies cr ON cr.group_id=r.id LEFT JOIN automation_scope_policies ct ON ct.controller_id=r.controller_id
+    LEFT JOIN automation_scope_policies dv ON dv.division_id=r.division_id LEFT JOIN automation_scope_policies lc ON lc.location_id=b.location_id
+    WHERE ($1::int IS NULL OR r.id=$1) AND c.archived_at IS NULL AND (coalesce(cr.id,ct.id,dv.id,lc.id,d.group_id) IS NOT NULL OR
+      EXISTS(SELECT 1 FROM equipment_maintenance m WHERE m.group_id=r.id) OR
+      EXISTS(SELECT 1 FROM automation_overrides o WHERE o.group_id=r.id AND o.cancelled_at IS NULL AND (o.expires_at IS NULL OR o.expires_at>now())))`, [groupId], transaction);
 }
 async function selection(group, day, groups) {
   const rules = await query(
@@ -227,16 +239,22 @@ export async function buildPlan(
     warnings: [...new Set(warnings)],
   };
 }
-export async function effectiveAutomation(groupId, now = Date.now()) {
-  const g = (await groupList()).find((g) => g.id === groupId);
-  const saved = (await savedGroups()).find((s) => s.group_id === groupId);
+export async function automationSnapshot() {
+  const [groups,saved]=await Promise.all([groupList(),savedGroups()]);
+  return {groups,byGroup:new Map(groups.map(g=>[g.id,g])),saved:new Map(saved.map(s=>[s.group_id,s]))};
+}
+export async function effectiveAutomation(groupId, now = Date.now(), snapshot) {
+  const fleet=snapshot ?? await automationSnapshot();
+  const g=fleet.byGroup.get(groupId), saved=fleet.saved.get(groupId);
   if (!g || !saved) return null;
   const plan = await buildPlan(
     g,
     saved.payload ?? { intervals: [] },
     now,
     now + 1000,
+    {groups:fleet.groups},
   );
+  if (saved.policy_mode==="manual" && !plan.locked && !plan.overrides.length) return null;
   return plan.spans.some(([from, to]) => from <= now && now < to)
     ? "ON"
     : "OFF";
@@ -246,7 +264,10 @@ function liveAllowed(group) {
     device: group.device_id, relay: group.relay_key, ct: group.ct_key
   }, "schedule");
 }
+// A confirmed immutable program remains valid between periodic remote reconciliation.
+const verifyDeliveryAfter = new Map();
 async function deliver(group, saved, groups) {
+  if(!group.ct_key || group.sensor_shared) return;
   const now = Date.now(),
     site = await siteFor(group.location_id),
     day = dayAt(now, site.timezone);
@@ -280,9 +301,11 @@ async function deliver(group, saved, groups) {
   }
   // Fixed calendar boundary makes periodic retries idempotent. Empty Firebase arrays are absent.
   const content = {
-    schema: 1,
+    // A manual handover has its own schema. Older receivers reject it instead of interpreting empty windows as OFF.
+    schema: saved.policy_mode==="manual" && !plan.locked && !plan.overrides.length ? 2 : 1,
     deviceId: group.device_id,
     relayId: group.relay_key,
+    site:{timezone:site.timezone,...(site.latitude==null ? {} : {latitude:Number(site.latitude),longitude:Number(site.longitude)})},
     mode,
     start: Math.floor(begin / 1000),
     end: Math.floor(end / 1000),
@@ -301,7 +324,19 @@ async function deliver(group, saved, groups) {
     .update(JSON.stringify([content, plan.lockGeneration]))
     .digest("hex");
   let pending;
-  await sequelize.transaction(async (transaction) => {
+  // Reserve a generation under the same lock as calibration starts. An unreceipted
+  // generation blocks live calibration; a running session blocks a new generation.
+  // Network delivery happens outside the lock, including during Firebase outages.
+  await controlGroupLock(group.id, async (transaction) => {
+    await query("SELECT pg_advisory_xact_lock_shared(805013)", [], transaction);
+    const [current] = await savedGroups(group.id, transaction);
+    if (!current || current.policy_mode !== saved.policy_mode || JSON.stringify(current.payload) !== JSON.stringify(saved.payload)) return;
+    const channel = [group.device_id, group.relay_key, group.ct_key].join("/");
+    const storage=getStage2Storage();
+    if (storage?.session(channel)?.status === "running" || storage?.conflictingTarget(channel,null)) return;
+    const [mapping]=await query(`SELECT r.ct_key FROM equipment_relays r JOIN equipment_controllers c ON c.id=r.controller_id WHERE c.disabled_at IS NULL AND c.archived_at IS NULL AND NOT c.registry_pending AND r.id=$1 AND (r.calibration_until IS NULL OR r.calibration_until<=now()) AND NOT EXISTS(SELECT 1 FROM equipment_relays peer
+      WHERE peer.controller_id=r.controller_id AND peer.ct_key=r.ct_key AND peer.id<>r.id) FOR SHARE`,[group.id],transaction);
+    if(mapping?.ct_key !== group.ct_key) return;
     await exec(
       "INSERT INTO automation_delivery(group_id) VALUES($1) ON CONFLICT DO NOTHING",
       [group.id],
@@ -330,7 +365,14 @@ async function deliver(group, saved, groups) {
         [group.id, n, fingerprint, JSON.stringify(pending)],
         transaction,
       );
-    } else pending = row.program;
+    } else {
+      const verified=verifyDeliveryAfter.get(group.id);
+      const receipt=row.receipt;
+      if (verified?.generation===String(row.generation) && verified.until>now && receipt?.result==="STORED" &&
+        String(receipt.generation)===String(row.generation) && receipt.mode===mode && receipt.deviceId===group.device_id && receipt.relayId===group.relay_key)
+        return;
+      pending=row.program;
+    }
   });
   if (!pending) return;
   const receipt = (await receiptRef.get()).val();
@@ -345,6 +387,7 @@ async function deliver(group, saved, groups) {
       "UPDATE automation_delivery SET receipt=$3::jsonb,last_error=NULL WHERE group_id=$1 AND generation=$2",
       [group.id, pending.generation, JSON.stringify(receipt)],
     );
+    verifyDeliveryAfter.set(group.id,{generation:String(pending.generation),until:now+60000});
     return;
   }
   // A successfully staged immutable program stays available for a disconnected gateway.
@@ -363,6 +406,7 @@ async function deliver(group, saved, groups) {
     );
     return;
   }
+  getStage2Storage()?.assertOwnership?.();
   await programRef.transaction((current) =>
     current && current.generation >= pending.generation ? undefined : pending,
   );

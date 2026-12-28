@@ -70,3 +70,33 @@ test("virtual LIVE receipt harness requires two loopback emulators and the exact
       false,
     );
 });
+
+test("a 64-character identifier still requires its literal enrolled triple", () => {
+  const c = { device: "D".repeat(64), relay: "CHANNEL", ct: "SENSOR" };
+  const exact = [c.device, c.relay, c.ct].join("/");
+  assert.equal(
+    physicalPermission(
+      { STAGE2_LIVE_COMMISSIONED: "true", STAGE2_LIVE_CHANNELS: exact },
+      c,
+    ),
+    true,
+  );
+  assert.equal(
+    physicalPermission(
+      {
+        STAGE2_LIVE_COMMISSIONED: "true",
+        STAGE2_LIVE_CHANNELS: exact.slice(1),
+      },
+      c,
+    ),
+    false,
+  );
+  assert.equal(
+    physicalPermission(
+      { STAGE2_LIVE_COMMISSIONED: "true", STAGE2_LIVE_CHANNELS: exact },
+      c,
+      "automatic",
+    ),
+    false,
+  );
+});

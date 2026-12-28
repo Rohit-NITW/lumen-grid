@@ -1,11 +1,12 @@
+import {databaseHost, databasePort, authHost} from './emulator-network.mjs';
 // Exercise the actual email/password and RTDB REST protocol using loopback emulators.
 import assert from 'node:assert/strict';
 import {verifyBackend} from './web-backend.mjs';
 import {initializeTestEnvironment} from '@firebase/rules-unit-testing';
 import {ref,set} from 'firebase/database';
 const project='demo-lumengrid-relay';
-const env=await initializeTestEnvironment({projectId:project,database:{host:'127.0.0.1',port:9000}});
-const authBase='http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:';
+const env=await initializeTestEnvironment({projectId:project,database:{host:'127.0.0.1',port:databasePort}});
+const authBase='http://'+authHost+'/identitytoolkit.googleapis.com/v1/accounts:';
 async function identity(method,email,password) {
   return fetch(authBase+method+'?key=emulator-only',{
     method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email,password,returnSecureToken:true}),
@@ -21,7 +22,7 @@ async function signIn(label) {
   return response.json();
 }
 function rtdb(path,token,method='GET',payload) {
-  const url=new URL('http://127.0.0.1:9000/'+path+'.json');
+  const url=new URL('http://'+databaseHost+'/'+path+'.json');
   url.searchParams.set('ns',project);
   if(token)url.searchParams.set('auth',token);
   return fetch(url,{method,body:payload===undefined?undefined:JSON.stringify(payload)});

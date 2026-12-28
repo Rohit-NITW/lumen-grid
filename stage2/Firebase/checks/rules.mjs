@@ -1,8 +1,9 @@
+import {databasePort} from './emulator-network.mjs';
 import {initializeTestEnvironment,assertSucceeds,assertFails} from "@firebase/rules-unit-testing";
 import {readFile} from "node:fs/promises";
 import {get,set,ref,serverTimestamp} from "firebase/database";
 const env=await initializeTestEnvironment({projectId:"demo-lumengrid-relay",database:{
-  host:"127.0.0.1",port:9000,rules:await readFile(new URL("../database.rules.json",import.meta.url),"utf8")
+  host:"127.0.0.1",port:databasePort,rules:await readFile(new URL("../database.rules.json",import.meta.url),"utf8")
 }});
 const device=env.authenticatedContext("board-lg001").database();
 const operator=env.authenticatedContext("operator-one").database();
@@ -23,6 +24,10 @@ try {
   await assertSucceeds(write(device,"health",{...health(),capture}));
   await assertFails(write(device,"health",{...health(),capture:{...capture,queued:129}}));
   await assertFails(write(device,"health",{...health(),capture:{...capture,effectiveSeconds:1}}));
+  const details={uptimeSeconds:100,firmwareVersion:'LumenGrid CT 2.1',hardwareVersion:'ESP32-WROOM-32UE',resetReason:'Power on',watchdogResets:0,signalDbm:-70};
+  await assertSucceeds(write(device,"health",{...health(),capture,details}));
+  await assertFails(write(device,"health",{...health(),details:{...details,signalDbm:10}}));
+  await assertFails(write(device,"health",{...health(),details:{...details,unknown:true}}));
   const settings="stage2Capture/LG001/RLY1/CT1";
   await env.withSecurityRulesDisabled(c=>set(ref(c.database(),settings),{version:3,normalSeconds:30,diagnosticSeconds:5,expiresAt:0}));
   await assertSucceeds(get(ref(device,settings)));

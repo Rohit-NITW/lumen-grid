@@ -1,3 +1,4 @@
+import { tablePdf } from "./pdf-table.js";
 import { strToU8, zipSync } from "fflate";
 function escapeXml(value) {
   return String(value)
@@ -15,6 +16,7 @@ export function saveFile(name, blob) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 export function exportRows(rows, format, name) {
+  if (format === "pdf") return saveFile(name+".pdf",tablePdf(rows,name));
   if (format === "csv") {
     const encoded = rows
       .map((row) =>

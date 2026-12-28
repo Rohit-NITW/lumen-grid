@@ -3,6 +3,7 @@
 #include "RelayControl.h"
 #include "Watchdog.h"
 #include "CaptureWindow.h"
+#include "SignalSummary.h"
 #include <LittleFS.h>
 #include <Preferences.h>
 #include <atomic>
@@ -33,7 +34,7 @@ inline uint32_t captureSeconds() {
   return normalSeconds.load();
 }
 inline bool configure(int64_t normal,int64_t burst,int64_t expires,int64_t serverNow) {
-  if(normal<5 || normal>60 || burst<2 || burst>10 || expires<0 || !writableSettings)return false;
+  if(normal<5 || normal>300 || burst<2 || burst>10 || expires<0 || !writableSettings)return false;
   const int64_t left=expires-serverNow;
   if(left>600000)return false;
   if(normalSeconds.load()!=normal){
@@ -60,7 +61,10 @@ inline bool mountQueue() {
   return LittleFS.exists("/waveforms")||LittleFS.mkdir("/waveforms");
 }
 inline void task(void*) {
-  uint32_t sequence=0;
+  uint32_t sequence=0, lastReport=0, changedWindows=0;
+  double reportedRms=0;
+  bool wasCompact=false;
+
   for(;;){
     wd::sampleProgress(); waveform::Frame f{};f.boot=boot;f.salt=salt;
     if(++sequence==0)esp_restart();f.sequence=sequence;
@@ -68,15 +72,31 @@ inline void task(void*) {
     timeval tv{};gettimeofday(&tv,nullptr);
     f.timestamp=tv.tv_sec>=1700000000?int64_t(tv.tv_sec)*1000+tv.tv_usec/1000:0;
     BoardCapture board;
+    const uint32_t cadence=captureSeconds();
+    const bool compact=cadence>60;
     if(captureWindow(f,board)){
+      const auto stats=summarize(f);
+      const double change=stats.filteredRms-reportedRms;
+      static int direction=0;
+      const int trend=change>0 ? 1 : -1;
+      if(compact && !stats.unstable && !stats.clipped && std::abs(change)>std::max(2.0,reportedRms*0.2)) {
+        changedWindows=(trend==direction ? changedWindows+1 : 1);
+        direction=trend;
+      } else changedWindows=0;
+      const bool report=!compact || !wasCompact || !lastReport || millis()-lastReport>=cadence*1000u || changedWindows>=3;
+      if(report) {
+      f.reportFormat=compact ? 0x53 : 0;
       xSemaphoreTake(mutex,portMAX_DELAY);
       const bool ok=queue.append(f);
       if(ok)pendingCount.fetch_add(1);else dropped.fetch_add(1);
       xSemaphoreGive(mutex);
+      if(ok){reportedRms=stats.filteredRms;lastReport=millis();changedWindows=0;}
       if(!ok)Serial.println("[CT] Queue full or storage unavailable; new window dropped");
-    } else { rejected.fetch_add(1); Serial.println("[CT] Timing or relay transition invalidated window"); }
+      }
+    } else { changedWindows=0;rejected.fetch_add(1); Serial.println("[CT] Timing or relay transition invalidated window"); }
+    wasCompact=compact;
     const uint32_t last=millis();
-    while(millis()-last<captureSeconds()*1000u){
+    while(millis()-last<(compact ? 2u : captureSeconds())*1000u){
       wd::sampleProgress();
       vTaskDelay(pdMS_TO_TICKS(250));
     }
@@ -90,7 +110,7 @@ inline bool begin(uint32_t bootNumber,uint32_t bootSalt) {
   pendingCount.store(uint32_t(count));
   writableSettings=settings.begin("lgctcapture",false);
   const uint32_t normal=writableSettings?settings.getUInt("normal",30):30;
-  normalSeconds.store(normal>=5 && normal<=60 ? normal : 30);
+  normalSeconds.store(normal>=5 && normal<=300 ? normal : 30);
   boot=bootNumber;salt=bootSalt; mutex=xSemaphoreCreateMutex();
   if(!mutex)return false;
   analogReadResolution(12);analogSetPinAttenuation(CT_ADC_PIN,ADC_11db);

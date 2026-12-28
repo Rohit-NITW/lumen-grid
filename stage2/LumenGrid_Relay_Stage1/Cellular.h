@@ -3,6 +3,7 @@
 namespace cell {
 void begin();
 bool network();
+int signalDbm();
 void resetPacketSession();
 bool syncClock();
 bool connectTLS(const char *hostname);

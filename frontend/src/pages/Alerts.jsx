@@ -1,15 +1,16 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import {gatewayLink} from "../channel";
 import { useApp, useQuery } from "../context";
 import { api, errorMessage, stamp, number } from "../api";
 import { Button, PageHeading, QueryState } from "../components/UI";
 import "./gateway.css";
 
 export default function Alerts() {
-  const { user, refresh, selectedLocation } = useApp(),
+  const { user, refresh, selectedLocation, config } = useApp(),
     [search] = useSearchParams();
   const [tab, setTab] = useState(
-      search.get("tab") === "maintenance" ? "maintenance" : "active",
+      search.get("tab") === "maintenance" ? "maintenance" : ["active","acknowledged","resolved","all"].includes(search.get("status")) ? search.get("status") : "active",
     ),
     [page, setPage] = useState(1),
     [edit, setEdit] = useState(null),
@@ -24,7 +25,7 @@ export default function Alerts() {
       status: tab,
       page,
       location_id: location,
-      group_id: search.get("group_id") || undefined,
+      group_id: search.get("group_id") || undefined, day:search.get("day") || undefined,
     },
     { poll: 10000 },
   );
@@ -56,6 +57,7 @@ export default function Alerts() {
         subtitle="Review current problems, recovered equipment and maintenance work."
       />
       <div className="gateway-actions" aria-label="Alert filters">
+        <Link className="button secondary" to="/maintenance">Maintenance tickets</Link>
         {["active", "acknowledged", "resolved", "all", "maintenance"].map(
           (key) => (
             <Button
@@ -124,15 +126,14 @@ export default function Alerts() {
                 <p className="gateway-help">
                   Expected {number(a.details.load?.expectedAmps, 3)} A ·
                   Observed {number(a.details.load?.actualAmps, 3)} A · Deviation{" "}
-                  {number(a.details.load?.deviation, 3)} A · Estimated failed
-                  lights {a.details.load?.estimatedFailed ?? "—"}
+                  {number(a.details.load?.deviation, 3)} A
                 </p>
                 <div className="gateway-actions">
-                  {a.device_id === "LG001" && a.relay_key === "RLY1" && (
+                  {gatewayLink(a,config) && (
                     <Link
                       className="button secondary"
                       to={
-                        "/gateways/LG001?at=" +
+                        gatewayLink(a,config) + "?at=" +
                         Date.parse(a.opened_at) +
                         "#electrical-history"
                       }

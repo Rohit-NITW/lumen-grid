@@ -1,17 +1,17 @@
+function channelParts(group, config) {
+  if (!config?.stage2_enabled || !group?.ct_key || group.disabled_at || group.registry_pending) return null;
+  const parts = [group.device_id, group.relay_key, group.ct_key];
+  const available = config.stage2_channels?.some(
+    ({ device, relay, ct }) =>
+      device === parts[0] && relay === parts[1] && ct === parts[2],
+  );
+  return available ? parts.map(encodeURIComponent).join("/") : null;
+}
 export function gatewayLink(group, config) {
-  if (!group?.ct_key || !config?.stage2_enabled) return null;
-  const { device_id: device, relay_key: relay, ct_key: ct } = group;
-  const primary = device === "LG001" && relay === "RLY1" && ct === "CT1";
-  const channels = config.stage2_channels ?? [
-    { device: "LG001", relay: "RLY1", ct: "CT1" },
-  ];
-  if (
-    !channels.some(
-      (c) => c.device === device && c.relay === relay && c.ct === ct,
-    )
-  )
-    return null;
-  return primary
-    ? "/gateways/LG001"
-    : "/gateways/" + [device, relay, ct].map(encodeURIComponent).join("/");
+  const parts = channelParts(group, config);
+  return parts ? "/gateways/" + parts : null;
+}
+export function relayEndpoint(group, config) {
+  const parts = channelParts(group, config);
+  return parts ? "/stage2/channels/" + parts : null;
 }

@@ -20,6 +20,7 @@ const administrator = permissions.filter(
 const defaults = {
   SUPER_ADMIN: permissions,
   ADMINISTRATOR: administrator,
+  LOCATION_ADMIN: administrator.filter(p=>p!=="tariff"),
   OPERATOR: ["monitor", "switch", "schedules", "calibration", "alerts"],
   TECHNICIAN: ["monitor", "alerts", "maintenance", "calibration"],
   VIEWER: ["monitor"],

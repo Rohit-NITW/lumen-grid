@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Component, Suspense, useState } from "react";
 import {
   NavLink,
   Outlet,
@@ -24,38 +24,42 @@ import {
   Cpu,
   Lightbulb,
   SlidersHorizontal,
-  Zap,
+  Zap, Wrench, FileText,
 } from "lucide-react";
+import PortalGuide from "./PortalGuide";
 import WorkspaceBar from "./WorkspaceBar";
 import { roleNames } from "../locale";
-import { Brand, Modal, Button } from "./UI";
+import { Brand, Modal, Button, Loader } from "./UI";
 import { useApp } from "../context";
 import { api, errorMessage } from "../api";
 import toast from "react-hot-toast";
+class PageBoundary extends Component {
+  state = {failed:false};
+  static getDerivedStateFromError(){return {failed:true};}
+  render(){
+    if(this.state.failed) return <div className="error-panel" role="alert"><p>{this.props.t("This page could not be loaded.")}</p><button className="button primary" onClick={()=>window.location.reload()}>{this.props.t("Retry")}</button></div>;
+    return this.props.children;
+  }
+}
 export default function Layout() {
-  const { user, setUser, config, t } = useApp();
+  const { user, setUser, config, t, advanced } = useApp();
   const [mobile, setMobile] = useState(false),
-    [help, setHelp] = useState(false),
     [profile, setProfile] = useState(false);
   const location = useLocation(),
     navigate = useNavigate();
   const admin = location.pathname.startsWith("/admin");
   const nav = [
     { path: "/", label: "Home", icon: LayoutDashboard, end: true },
-    { path: "/equipment", label: "My Lights", icon: Lightbulb },
+    { path: "/manage-bulbs", label: "My Lights", icon: Lightbulb },
     { path: "/controllers", label: "Controllers", icon: Cpu },
+    { path: "/calibration", label: "Calibration", icon: SlidersHorizontal },
     { path: "/automation", label: "Automation", icon: Clock3 },
-    ...(config?.stage2_enabled
-      ? [
-          {
-            path: "/gateways/LG001",
-            label: "Calibration",
-            icon: SlidersHorizontal,
-          },
-        ]
-      : []),
-    { path: "/analytics", label: "Reports", icon: ChartNoAxesCombined },
+    { path: "/analytics", label: "Electricity Usage", icon: ChartNoAxesCombined },
     { path: "/alerts", label: "Alerts", icon: Bell },
+    { path: "/maintenance", label: "Maintenance", icon: Wrench },
+    { path: "/reports", label: "Reports", icon: FileText },
+    { path: "/settings", label: "Settings", icon: Settings },
+    { path: "/help", label: "Help", icon: CircleHelp },
   ];
   const logout = async () => {
     try {
@@ -87,13 +91,13 @@ export default function Layout() {
             <Zap size={18} />
           </span>
           <div>
-            <strong>Lighting operations</strong>
+            <strong>{t("Lighting operations")}</strong>
             <small>
-              {config?.demo ? "Demo workspace" : "Monitoring workspace"}
+              {t(config?.stage2_local_review ? "Local simulation" : config?.demo ? "Demo workspace" : "Monitoring workspace")}
             </small>
           </div>
         </div>
-        <div className="nav-label">WORKSPACE</div>
+        <div className="nav-label">{t("Workspace")}</div>
         <nav>
           {nav.map((n) => (
             <NavLink
@@ -111,18 +115,6 @@ export default function Layout() {
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <NavLink
-            to="/settings"
-            className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
-            onClick={() => setMobile(false)}
-          >
-            <Settings size={19} />
-            {t("Settings")}
-          </NavLink>
-          <button className="nav-item" onClick={() => setHelp(true)}>
-            <CircleHelp size={19} />
-            Help & information
-          </button>
           <div className="sidebar-footer">
             <span className="small-logo">C</span>
             <span>
@@ -164,7 +156,7 @@ export default function Layout() {
                 </span>
                 <span className="profile-text">
                   <strong>{user.full_name}</strong>
-                  <small>{roleNames[user.access_role] || user.role}</small>
+                  <small>{t(roleNames[user.access_role] || user.role)}</small>
                 </span>
                 <ChevronDown size={15} />
               </button>
@@ -185,61 +177,15 @@ export default function Layout() {
           </div>
         </header>
         <main className="content">
-          <Outlet />
+          <PageBoundary key={location.pathname} t={t}><Suspense fallback={<Loader/>}><Outlet /></Suspense></PageBoundary>
+          <PortalGuide />
         </main>
         <footer className="page-footer">
           <span>© {new Date().getFullYear()} Candela Technologies</span>
           <span>Smart infrastructure. Measurable impact.</span>
         </footer>
       </div>
-      {help && (
-        <Modal title="Your lighting workspace" onClose={() => setHelp(false)}>
-          <div className="help-content">
-            <p>
-              Browse a location, choose a division, then select a wattage to
-              inspect individual bulbs.
-            </p>
-            <h3>Find a light</h3>
-            <p>
-              Choose a location at the top, then type the light name or ID in
-              Search. Open My Lights to browse a street or a high-mast group.
-            </p>
-            <h3>Check a circuit</h3>
-            <p>
-              Open Controllers and choose the group. Read the command,
-              controller reply and current together. A shared sensor shows the
-              whole group's load.
-            </p>
-            <h3>Check the sensor</h3>
-            <p>
-              Open Calibration. Follow three OFF and ON cycles. Enter the meter
-              reading if you have one, then save the result. Advanced view in
-              Settings shows the waveform.
-            </p>
-            <h3>Check costs or a fault</h3>
-            <p>
-              Open Reports to compare sites. Use Electrical history on the
-              channel page to see current, covered time and estimated cost. Open
-              the bell to review a fault and record a repair.
-            </p>
-            <h3>Plan a lighting time</h3>
-            <p>
-              Open Automation, choose a group and drag its ON and OFF times.
-              Preview and sync the schedule, then check for a controller
-              receipt.
-            </p>
-            {config?.demo && (
-              <div className="notice">
-                This workspace currently contains seeded sample readings.
-                Hardware is not connected.
-              </div>
-            )}
-          </div>
-          <div className="modal-actions">
-            <Button onClick={() => setHelp(false)}>Got it</Button>
-          </div>
-        </Modal>
-      )}
+
     </div>
   );
 }

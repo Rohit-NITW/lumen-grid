@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { ChartNoAxesCombined, ChevronDown } from "lucide-react";
+import { Link } from "react-router-dom";
+import { ChevronDown } from "lucide-react";
 import { useApp, useQuery } from "../context";
 import {
   QueryState,
@@ -12,6 +13,8 @@ import { TrendChart, StatusChart, ConsumptionBar } from "../components/Charts";
 export default function Analytics() {
   const {
       range,
+      t,
+      user,
       config,
       selectedLocation: location,
       setSelectedLocation: setLocation,
@@ -32,17 +35,28 @@ export default function Analytics() {
     <>
       <PageHeading
         eyebrow="MEASURE. UNDERSTAND. OPTIMIZE."
-        title="Energy analytics"
+        title={t("Electricity Usage")}
         subtitle={
           config?.stage2_enabled
             ? "Energy and cost include rated-power estimates from observed ON time. Matched groups use calibrated CT captures and earlier device reports. Shared group energy is counted once. Bulb shares use the currently registered watts."
             : "Consumption includes rated-power estimates for bulbs reporting ON/OFF status. Gateway events use verified ON-to-OFF pairs. Older readings use intervals up to 10 seconds."
         }
       >
-        <span className="analysis-badge">
-          <ChartNoAxesCombined size={17} />
-          Consumption insights
-        </span>
+        <Link
+          className="button secondary"
+          to={
+            "/reports?" +
+            new URLSearchParams({
+              window: "custom",
+              from: Date.parse(range.from + "T00:00:00+05:30"),
+              to: Date.parse(range.to + "T00:00:00+05:30") + 86400000,
+              ...(location ? { location_id: location } : {}),
+              ...(division ? { division_id: division } : {}),
+            })
+          }
+        >
+          {t("Open circuit report")}
+        </Link>
       </PageHeading>
       <Filters />
       <div className="analytics-filters">
@@ -55,7 +69,9 @@ export default function Analytics() {
               setDivision("");
             }}
           >
-            <option value="">All locations</option>
+            {!user.access_location_id && (
+              <option value="">{t("All locations")}</option>
+            )}
             {sites.data?.data.map((l) => (
               <option key={l.id} value={l.id}>
                 {l.name}

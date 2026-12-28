@@ -10,7 +10,7 @@ export function physicalPermission(env, channel, operation = "manual") {
   if (
     ![device, relay, ct].every(
       (value) =>
-        typeof value === "string" && /^[A-Za-z0-9_-]{1,48}$/.test(value),
+        typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value),
     )
   )
     return false;

@@ -37,9 +37,12 @@ const snapshot = (a, output = "ON", extra = {}) =>
 test("Five comparable lights at 5 A and a drop to 4 A retain the verified baseline and identify a group abnormality", () => {
   const all = groupLoad(group, bulbs, 5, healthy),
     four = snapshot(4);
-  assert.equal(all.estimatedOperating, 5);
-  assert.equal(four.load.estimatedOperating, 4);
-  assert.equal(four.load.estimatedFailed, 1);
+  assert.equal(all.estimatedOperating, null);
+  assert.equal(four.load.estimatedOperating, null);
+  assert.equal(four.load.estimatedFailed, null);
+  const off = snapshot(0, "OFF");
+  assert.equal(off.load.estimatedFailed, null);
+  assert.equal(off.result.find(r => r.code === "no_current").bad, false);
   assert.equal(four.load.healthyAmps, 5);
   assert.equal(four.load.actualAmps, 4);
   assert.equal(four.result.find((r) => r.code === "low").bad, true);
@@ -106,4 +109,25 @@ test("Alarm has one notification across repeated samples, deduplicates an upload
     if (result.event) events.push(result.event);
   }
   assert.deepEqual(events, ["opened", "recovered"]);
+});
+test("Four field diagnostics require the matching instrument, observation and operating context",()=>{
+ const inputs={heartbeat:1000,signalDbm:-108,contactor:"OPEN",contactorExpected:"ON",switchCount:4,daylight:true};
+ const active=extra=>snapshot(5,"ON",{diagnostics:inputs,expectedOperation:"OFF",...extra}).result;
+ const find=(list,code)=>list.find(r=>r.code===code);
+ const codes=["weak_signal","contactor_mismatch","repeated_switching","daytime_lighting"];
+ for(const code of codes) assert.equal(find(active(),code)?.bad,true,code);
+ assert.equal(find(active(),"weak_signal").observation,1000);
+ for(const code of codes) assert.equal(find(active({diagnostics:{}}),code),undefined);
+ assert.equal(find(active({maintenance:true}),"contactor_mismatch"),undefined);
+ assert.equal(find(active({session:{status:"running"}}),"repeated_switching"),undefined);
+ assert.equal(find(active({diagnostics:{...inputs,contactor:"UNKNOWN"}}),"contactor_mismatch"),undefined);
+ assert.equal(find(active({expectedOperation:"ON"}),"daytime_lighting")?.bad,false);
+ assert.equal(find(active({diagnostics:{...inputs,daylight:false}}),"daytime_lighting")?.bad,false);
+ assert.equal(find(active({diagnostics:{...inputs,signalDbm:-102}}),"weak_signal")?.holdActive,true);
+ let state={}, event;
+ for(const n of [0,0,1,2]) {
+  const row=find(active({diagnostics:{...inputs,heartbeat:1000+15000*n}}),"weak_signal");
+  const update=advanceFault(state,row,1000+15000*n);state=update.state;event=update.event;
+ }
+ assert.equal(event,"opened");assert.equal(state.count,3);
 });

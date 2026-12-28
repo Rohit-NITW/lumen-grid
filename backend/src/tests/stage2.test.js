@@ -242,6 +242,8 @@ test("native relay only submits TEST on fresh inhibited hardware and exposes mat
 
 test("six externally observed captures complete via portal; estimated consumption, history and CSV use retained CT data", async (t) => {
   const f = fixture(t);
+  await f.post("start", {mode: "observed", confirmBench: true}).expect(409);
+  await f.frame(false);
   await f
     .post("start", { mode: "observed", confirmBench: true, reference: null })
     .expect(204);
@@ -275,11 +277,11 @@ test("six externally observed captures complete via portal; estimated consumptio
   assert.ok(Math.abs(body.energy.cost - body.energy.kwh * 8) < 1e-10);
   assert.equal(body.rows[0].state, "OFF");
   assert.equal(f.commands.length, 0);
-  assert.equal(f.receipts.length, 8);
+  assert.equal(f.receipts.length, 9);
   await f.post("restore", { version: "missing" }).expect(409);
   await f.post("restore", { version: body.versions[0].version }).expect(204);
   const history = await f.get("/history").expect(200);
-  assert.equal(history.body.rows.length, 8);
+  assert.equal(history.body.rows.length, 9);
   assert.equal(history.body.nextCursor, null);
   assert.equal(
     (
@@ -290,11 +292,11 @@ test("six externally observed captures complete via portal; estimated consumptio
           history.body.rows[0].id,
       )
     ).body.rows.length,
-    7,
+    8,
   );
   const csv = await f.get("/history.csv").expect(200);
   assert.match(csv.text, /ADC RMS counts/);
-  assert.equal(csv.text.trim().split("\r\n").length, 9);
+  assert.equal(csv.text.trim().split("\r\n").length, 10);
 });
 
 test("review-only sign-in hints require an explicitly local development environment", () => {
@@ -324,6 +326,7 @@ test("review-only sign-in hints require an explicitly local development environm
 test("revoking portal or Firebase operator access between confirmation and capture prevents profile writes", async (t) => {
   for (const permission of ["member", "approved"]) {
     const f = fixture(t);
+    await f.frame(false);
     await f.post("start", { mode: "observed", confirmBench: true }).expect(204);
     await f
       .post("collect", { confirmObserved: true, observedState: "OFF" })
@@ -334,8 +337,8 @@ test("revoking portal or Firebase operator access between confirmation and captu
     assert.equal(body.session.status, "failed");
     assert.equal(body.session.off.length, 0);
     assert.equal(body.profile, null);
-    assert.equal(body.rows.length, 1);
-    assert.equal(f.receipts.length, 1);
+    assert.equal(body.rows.length, 2);
+    assert.equal(f.receipts.length, 2);
     assert.equal(f.commands.length, 0);
   }
 });
@@ -358,4 +361,32 @@ test("capture settings require calibration permission, Firebase assignment and b
   assert.equal(overview.capture.requested.version, 1);
   assert.equal(overview.capture.reported, null);
   assert.equal(f.commands.length, 0);
+});
+
+test("relay snapshot is read-only and stale client retries cannot republish after their receipt", async (t) => {
+  const f = fixture(t);
+  const control = await f.get("/control", "MODERATOR").expect(200);
+  assert.equal(f.commands.length, 0);
+  assert.equal(control.body.canSwitch, false, "CT-only receiver keeps physical switching disabled");
+  const body = { state: "ON", gatewaySession: f.health.session, previousCommand: null, expectedMode: "TEST" };
+  await f.post("relay", { ...body, gatewaySession: "old-session" }).expect(409);
+  await f.post("relay", { ...body, bulbId: 355 }).expect(409);
+  const sent = await f.post("relay", body).expect(201);
+  f.acknowledge();
+  await f.post("relay", body).expect(409);
+  const { body: status } = await f.get("/control", "MODERATOR").expect(200);
+  assert.equal(status.history.length, 1);
+  assert.equal(status.history[0].command_id, sent.body.commandId);
+  assert.equal(status.history[0].ack, "TEST_RECEIVED");
+  assert.equal(status.history[0].actor, "moderator@candela.example");
+  assert.equal(f.commands.length, 1);
+});
+
+test("profile review interval is advisory, configurable and has no date before a first profile", async () => {
+  const { calibrationReminder } = await import("../services/controller-directory.js");
+  const day=86400000, completed=Date.UTC(2025,0,1);
+  assert.deepEqual(calibrationReminder(null),{review_due:false,review_due_at:null});
+  assert.equal(calibrationReminder(completed,completed+6*day,7).review_due,false);
+  assert.equal(calibrationReminder(completed,completed+7*day,7).review_due,true);
+  assert.equal(calibrationReminder(completed,completed+365*day,-2).review_due,true);
 });

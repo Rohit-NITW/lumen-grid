@@ -203,7 +203,7 @@ try {
   await req(
     "POST",
     "/automation/overrides",
-    { groupIds: [g], state: "ON", duration: 15 },
+    { groupIds: [g], state: (p.spans||[]).some(([a,b])=>a<=Date.now()/1000 && Date.now()/1000<b) ? "OFF" : "ON", duration: 15 },
     cookie,
   );
   await syncAutomationOnce();
@@ -230,6 +230,27 @@ try {
   const release = (await get(ref(gw, prog))).val();
   assert.equal(release.locked, false);
   assert.ok(release.generation > p.generation);
+  // Apply parent schedules, exercise inheritance, reject stale edits and preserve manual handover.
+  const readPolicy=(scope,id)=>req("GET","/automation/policy?scope="+scope+"&id="+id,null,cookie);
+  const savePolicy=async(scope,id,mode)=>req("PUT","/automation/policy",{scope,id,mode,revision:(await readPolicy(scope,id)).explicit?.revision ?? null},cookie);
+  const preview=await req("POST","/automation/policy/preview",{scope:"location",id:site.id,mode:"solar",sunsetOffset:-15,sunriseOffset:15},cookie);
+  assert.equal(preview.days.length,7); assert.ok(preview.days.every(day=>day.intervals[0]?.hours>10 && day.sunriseTomorrow>0));
+  await savePolicy("location",site.id,"solar");
+  await savePolicy("division",div.id,"fixed");
+  await savePolicy("circuit",g,"inherit");
+  assert.equal((await readPolicy("circuit",g)).groups[0].source,"division");
+  await savePolicy("controller",groups[0].controller_id,"manual");
+  await syncAutomationOnce();
+  assert.equal((await get(ref(gw,prog))).val().schema,2);
+  assert.equal((await readPolicy("circuit",g)).groups[0].mode,"manual");
+  const stale=await http("PUT","/automation/policy",{scope:"controller",id:groups[0].controller_id,mode:"solar",revision:null},cookie);
+  assert.equal(stale.status,409);
+  await savePolicy("controller",groups[0].controller_id,"inherit");
+  await savePolicy("division",div.id,"inherit");
+  assert.equal((await readPolicy("circuit",g)).groups[0].source,"location");
+  await req("POST","/automation/overrides",{kind:"manual",groupIds:[g],state:"OFF",duration:"next"},cookie);
+  assert.equal((await req("GET","/automation",null,cookie)).groups[0].overrides[0].kind,"manual");
+  console.log("PASS: hierarchy, week of solar crossings, timezone offsets, stale policy rejection, manual handover and next-event override.");
   console.log(
     "PASS: real PG + portal auth/roles + draft/preview/save + 365 days + device-specific RTDB program, receipt, wrong UID/version denials, override, maintenance and release.",
   );

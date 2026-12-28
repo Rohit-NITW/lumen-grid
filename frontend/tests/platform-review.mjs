@@ -34,7 +34,7 @@ try {
     });
   console.log("Desktop login and home");
   const picker = page.getByRole("combobox", { name: "Location", exact: true });
-  await picker.selectOption({ label: "NITW" });
+  await picker.selectOption({ label: "NIT Warangal" });
   const search = page.getByRole("textbox", {
     name: "Search lights and places",
   });

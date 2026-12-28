@@ -28,15 +28,16 @@ alertsRouter.get("/", async (req, res) => {
     resolved: "a.recovered_at IS NOT NULL",
     all: "true",
   }[status];
+  const day=req.query.day?z.iso.date().parse(req.query.day):null;
   const from =
     equipment +
-    " JOIN equipment_incidents a ON a.group_id=r.id WHERE ($1::int IS NULL OR l.id=$1) AND ($2::int IS NULL OR r.id=$2)";
+    " JOIN equipment_incidents a ON a.group_id=r.id WHERE ($1::int IS NULL OR l.id=$1) AND ($2::int IS NULL OR r.id=$2) AND ($3::date IS NULL OR (a.opened_at AT TIME ZONE 'Asia/Kolkata')::date=$3)";
   const [totals] = await rows(
     "SELECT count(*) FILTER(WHERE a.recovered_at IS NULL AND a.acknowledged_at IS NULL)::int AS unread,count(*) FILTER(WHERE " +
       condition +
       ")::int AS total" +
       from,
-    [location, group],
+    [location, group,day],
   );
   const data = await rows(
     "SELECT a.*," +
@@ -44,8 +45,8 @@ alertsRouter.get("/", async (req, res) => {
       from +
       " AND (" +
       condition +
-      ") ORDER BY coalesce(a.recovered_at,a.opened_at) DESC,a.id DESC LIMIT $3 OFFSET $4",
-    [location, group, limit, (page - 1) * limit],
+      ") ORDER BY coalesce(a.recovered_at,a.opened_at) DESC,a.id DESC LIMIT $4 OFFSET $5",
+    [location, group, day,limit, (page - 1) * limit],
   );
   res.json({ ...totals, data, page, limit });
 });

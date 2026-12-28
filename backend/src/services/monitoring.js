@@ -92,7 +92,8 @@ function reportFor(range) {
     FROM jsonb_to_recordset(CAST(:ctReports AS jsonb)) j(device text,relay text,ct text,cutover timestamptz,reading jsonb,days jsonb)
     JOIN equipment_controllers c ON c.device_id=j.device
     JOIN equipment_relays r ON r.controller_id=c.id AND r.relay_key=j.relay AND r.ct_key=j.ct
-    JOIN equipment_group_totals t ON t.group_id=r.id),
+    JOIN equipment_group_totals t ON t.group_id=r.id WHERE NOT EXISTS(SELECT 1 FROM equipment_relays peer
+      WHERE peer.controller_id=r.controller_id AND peer.ct_key=r.ct_key AND peer.id<>r.id)),
     ct_members AS (SELECT b.id,b.wattage,g.* FROM channels g JOIN bulbs b ON b.group_id=g.group_id AND b.is_active),`
     : "";
   if (ct) {
@@ -213,7 +214,7 @@ export async function bulbRows({
     { replacements, type: QueryTypes.SELECT },
   );
   const rows = await sequelize.query(
-    `${cte} SELECT i.id, i.bulb_name, i.bulb_code, i.hardware_id, i.group_id, i.wattage, i.reading, i.status, i.units AS units_consumed, i.recorded_at AS last_updated, i.controller_id FROM inventory i ${where} ORDER BY i.bulb_code LIMIT :limit OFFSET :offset`,
+    `${cte} SELECT i.id, i.bulb_name, i.bulb_code, i.hardware_id, i.group_id, i.wattage, i.reading, i.status, i.units AS units_consumed, i.recorded_at AS last_updated, i.controller_id,c.device_id,r.relay_key,r.ct_key FROM inventory i LEFT JOIN equipment_relays r ON r.id=i.group_id LEFT JOIN equipment_controllers c ON c.id=r.controller_id ${where} ORDER BY i.bulb_code LIMIT :limit OFFSET :offset`,
     { replacements, type: QueryTypes.SELECT },
   );
   return {

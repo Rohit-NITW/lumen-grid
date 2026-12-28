@@ -70,7 +70,7 @@ try {
   });
   await section.getByRole("button", { name: "Confirm group requests" }).click();
   await section
-    .getByText(/Test acknowledged · output disabled/)
+    .getByText(/Group switched OFF/)
     .nth(1)
     .waitFor({ timeout: 125000 });
   const after = await Promise.all([read(1), read(2)]);

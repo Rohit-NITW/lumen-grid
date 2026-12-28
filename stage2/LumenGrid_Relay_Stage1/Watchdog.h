@@ -40,7 +40,7 @@ static void poll(void *) {
   portEXIT_CRITICAL(&lock);
   if (!expired) return;
   if (!late) {
-    if (esp_task_wdt_add_user("LG001 relay gateway overdue", &late) != ESP_OK) esp_restart();
+    if (esp_task_wdt_add_user("LumenGrid relay gateway overdue", &late) != ESP_OK) esp_restart();
     fallback = now + (2LL * CONFIG_ESP_TASK_WDT_TIMEOUT_S + 2) * 1000000LL;
   }
   if (now >= fallback) esp_restart();

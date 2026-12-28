@@ -1,11 +1,13 @@
 import { cloneElement, useEffect, useId, useState } from "react";
+import { useApp } from "../context";
 import { api, errorMessage } from "../api";
 import { Button, Modal } from "../components/UI";
 export function Field({ title, children, ...props }) {
   const labelId = useId();
+  const { t } = useApp();
   return (
     <label>
-      <span id={labelId}>{title}</span>
+      <span id={labelId}>{t(title)}</span>
       {children ? (
         cloneElement(children, { "aria-labelledby": labelId })
       ) : (
@@ -27,10 +29,11 @@ export function GroupChoice({ groups, ...props }) {
   );
 }
 function RowForm({ title, onClose, children, onSubmit, submit = "Save" }) {
+  const { t } = useApp();
   const [busy, setBusy] = useState(false),
     [err, setErr] = useState("");
   return (
-    <Modal title={title} onClose={busy ? () => {} : onClose} wide>
+    <Modal title={t(title)} onClose={busy ? () => {} : onClose} wide>
       <form
         className="eq-form"
         onSubmit={async (e) => {
@@ -50,7 +53,7 @@ function RowForm({ title, onClose, children, onSubmit, submit = "Save" }) {
         {children}
         {err && (
           <p role="alert" className="eq-error">
-            {err}
+            {t(err)}
           </p>
         )}
         <footer>
@@ -60,9 +63,9 @@ function RowForm({ title, onClose, children, onSubmit, submit = "Save" }) {
             disabled={busy}
             onClick={onClose}
           >
-            Cancel
+            {t("Cancel")}
           </Button>
-          <Button disabled={busy}>{busy ? "Saving…" : submit}</Button>
+          <Button disabled={busy}>{t(busy ? "Saving…" : submit)}</Button>
         </footer>
       </form>
     </Modal>
@@ -366,21 +369,32 @@ export function BulbAction({ action, items, groups, done, onClose }) {
     </RowForm>
   );
 }
-export function GroupEdit({ group, controllers, done, onClose }) {
+export function GroupEdit({ group, controllers, sensors = [], done, onClose }) {
+  const { t,advanced } = useApp();
   const c = controllers.find((x) => x.id === group.controller_id);
   return (
     <RowForm
       title="Edit relay group"
       onClose={onClose}
       onSubmit={async (f) => {
+        const sensor = f.get("ct") || null;
+        if (sensor !== (group.ct_key || null) && !window.confirm(
+          t("Change the permanent current sensor assignment?") + "\n" +
+          [group.device_id || c.device_id, group.relay_key, (group.ct_key || t("Unassigned")) + " → " + (sensor || t("Unassigned"))].join(" · ")
+        )) return;
         await api.patch("/equipment/groups/" + group.id, {
           version: group.version,
           name: f.get("name"),
-          expected_override: f.get("expected")
+          ...(advanced ? {expected_override: f.get("expected")
             ? Number(f.get("expected"))
             : null,
-          tolerance_pct: Number(f.get("tolerance")),
-          ct_key: f.get("ct") || null,
+          tolerance_pct: Number(f.get("tolerance"))} : {}),
+          ct_key: sensor,
+          contactor_id: String(f.get("contactor") || "").trim() || null,
+          bulb_type: String(f.get("lampType") || "").trim() || null,
+          nominal_bulb_watts: f.get("lampWatts") ? Number(f.get("lampWatts")) : null,
+          supply_voltage: f.get("loadVolts") ? Number(f.get("loadVolts")) : null,
+          power_factor: f.get("factor") ? Number(f.get("factor")) : null,
         });
         done("Group saved.");
       }}
@@ -393,13 +407,17 @@ export function GroupEdit({ group, controllers, done, onClose }) {
       />
       <Field title="Current sensor">
         <select name="ct" defaultValue={group.ct_key || ""}>
-          <option value="">Unassigned</option>
-          {Array.from({ length: c.ct_count }, (_, i) => (
-            <option key={i}>CT{i + 1}</option>
-          ))}
+          <option value="">{t("Unassigned")}</option>
+          {sensors.filter(s => s.controller_id === c.id).map(s => <option key={s.id} value={s.ct_key}>{s.ct_key} · {s.name}</option>)}
         </select>
       </Field>
-      <Field
+      <Field title="Contactor ID" name="contactor" maxLength={100} defaultValue={group.contactor_id || ""}/>
+      <Field title="Bulb type" name="lampType" maxLength={80} defaultValue={group.bulb_type || ""}/>
+      <Field title="Rated watts per bulb" name="lampWatts" type="number" min="1" max="100000" defaultValue={group.nominal_bulb_watts ?? ""}/>
+      <Field title="Lighting supply voltage (V)" name="loadVolts" type="number" step="any" min="0.001" defaultValue={group.supply_voltage ?? ""}/>
+      <Field title="Power factor (if known)" name="factor" type="number" step="any" min="0" max="1" defaultValue={group.power_factor ?? ""}/>
+      <p>{t("Supply voltage applies to the lights. The contactor coil has its own rating.")}</p>
+      {advanced && <><Field
         title="Healthy group current override (A)"
         name="expected"
         type="number"
@@ -416,7 +434,7 @@ export function GroupEdit({ group, controllers, done, onClose }) {
         step="any"
         required
         defaultValue={group.tolerance_pct}
-      />
+      /></>}
     </RowForm>
   );
 }
@@ -427,16 +445,17 @@ export function ControllerEdit({
   done,
   onClose,
 }) {
+  const {t}= useApp();
   return (
     <RowForm
-      title={addRelay ? "Add relay to " + c.name : "Edit controller"}
+      title={addRelay ? t("Add relay to {name}",{name:c.name}) : "Edit controller"}
       onClose={onClose}
       onSubmit={async (f) => {
         if (addRelay)
           await api.post("/equipment/controllers/" + c.id + "/relays", {
             name: f.get("name"),
             division_id: Number(f.get("division")),
-            ct_count: Number(f.get("sensors")),
+            ct_count: c.supported_ct_count ?? c.ct_count,
             ct_key: f.get("ct") || null,
           });
         else
@@ -465,29 +484,22 @@ export function ControllerEdit({
               ))}
             </select>
           </Field>
-          <Field
-            title="Installed sensor count"
-            type="number"
-            min={c.ct_count}
-            max="64"
-            name="sensors"
-            defaultValue={c.ct_count}
-          />
-          <Field title="Sensor ID (optional)" name="ct" placeholder="CT2" />
+          <p>{t("Verified relay capacity")} · {c.supported_relay_count ?? t("Unknown")}. {t("Verified current sensors")} · {c.supported_ct_count ?? t("Unknown")}.</p>
+          <Field title="Sensor ID (optional)" name="ct" placeholder={t("Sensor ID")} />
         </>
       ) : (
         <>
           <Field title="Lighting layout">
             <select name="kind" defaultValue={c.kind}>
               {["Street", "High-mast", "Building", "Other"].map((x) => (
-                <option key={x}>{x}</option>
+                <option key={x} value={x}>{t(x)}</option>
               ))}
             </select>
           </Field>
           <Field title="Communication">
             <select name="communication" defaultValue={c.communication}>
               {["4G", "Wi-Fi", "Ethernet", "Unreported"].map((x) => (
-                <option key={x}>{x}</option>
+                <option key={x} value={x}>{t(x)}</option>
               ))}
             </select>
           </Field>

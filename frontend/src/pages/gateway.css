@@ -223,30 +223,17 @@
     padding: 0 13px 13px;
   }
 }
-.relay-slider {
-  margin: 1rem 0;
-}
-.relay-slider label {
-  display: block;
-}
-.relay-slider input[type="range"] {
-  width: 100%;
-  accent-color: #237754;
-  min-height: 42px;
-  cursor: pointer;
-}
-.slider-track-label {
-  display: flex;
-  justify-content: space-between;
-  font-weight: 650;
-  font-size: 0.8rem;
-}
-.relay-slider .notice {
-  margin-top: 10px;
-}
 .gateway-page details summary {
   cursor: pointer;
 }
 .gateway-steps input {
   max-width: 100%;
+}
+
+.gateway-simple-grid {
+  display: block;
+}
+.gateway-simple-grid > .gateway-stack {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  align-items: start;
 }

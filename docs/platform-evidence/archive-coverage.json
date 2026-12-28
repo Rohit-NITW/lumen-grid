@@ -1,0 +1,313 @@
+{
+  "source": "simulation",
+  "controllers": 10,
+  "channels": 38,
+  "minSpanDays": 30.01,
+  "minArchiveRows": 42850,
+  "rows": [
+    {
+      "channel": "LG001/RLY1/CT1",
+      "records": 45086,
+      "archiveRows": 43231,
+      "first": "2026-11-28T06:18:43.500Z",
+      "latest": "2026-12-28T17:10:46.181Z",
+      "spanDays": 30.453
+    },
+    {
+      "channel": "LG011/RLY1/CT1",
+      "records": 44589,
+      "archiveRows": 43233,
+      "first": "2026-11-28T06:31:10.292Z",
+      "latest": "2026-12-28T17:10:21.235Z",
+      "spanDays": 30.444
+    },
+    {
+      "channel": "HM201/RLY1/CT1",
+      "records": 44592,
+      "archiveRows": 43234,
+      "first": "2026-11-28T06:31:11.315Z",
+      "latest": "2026-12-28T17:10:22.467Z",
+      "spanDays": 30.444
+    },
+    {
+      "channel": "HM201/RLY2/CT2",
+      "records": 44598,
+      "archiveRows": 43235,
+      "first": "2026-11-28T06:31:12.358Z",
+      "latest": "2026-12-28T17:10:21.873Z",
+      "spanDays": 30.444
+    },
+    {
+      "channel": "HM305/RLY1/CT1",
+      "records": 44591,
+      "archiveRows": 43235,
+      "first": "2026-11-28T06:31:14.653Z",
+      "latest": "2026-12-28T17:10:22.454Z",
+      "spanDays": 30.444
+    },
+    {
+      "channel": "HM305/RLY2/CT2",
+      "records": 44592,
+      "archiveRows": 43235,
+      "first": "2026-11-28T06:31:15.805Z",
+      "latest": "2026-12-28T17:10:22.468Z",
+      "spanDays": 30.444
+    },
+    {
+      "channel": "LG001/RLY2/CT2",
+      "records": 43858,
+      "archiveRows": 42929,
+      "first": "2026-11-28T13:55:00.000Z",
+      "latest": "2026-12-28T17:10:20.742Z",
+      "spanDays": 30.136
+    },
+    {
+      "channel": "LG001/RLY3/CT3",
+      "records": 43826,
+      "archiveRows": 42929,
+      "first": "2026-11-28T13:55:00.000Z",
+      "latest": "2026-12-28T17:10:21.095Z",
+      "spanDays": 30.136
+    },
+    {
+      "channel": "LG001/RLY4/CT4",
+      "records": 43826,
+      "archiveRows": 42929,
+      "first": "2026-11-28T13:55:00.000Z",
+      "latest": "2026-12-28T17:10:20.730Z",
+      "spanDays": 30.136
+    },
+    {
+      "channel": "LG002/RLY1/CT1",
+      "records": 43848,
+      "archiveRows": 42928,
+      "first": "2026-11-28T13:55:00.000Z",
+      "latest": "2026-12-28T17:10:22.898Z",
+      "spanDays": 30.136
+    },
+    {
+      "channel": "LG002/RLY2/CT2",
+      "records": 43827,
+      "archiveRows": 42929,
+      "first": "2026-11-28T13:55:00.000Z",
+      "latest": "2026-12-28T17:10:23.660Z",
+      "spanDays": 30.136
+    },
+    {
+      "channel": "LG003/RLY1/CT1",
+      "records": 43827,
+      "archiveRows": 42929,
+      "first": "2026-11-28T13:55:00.000Z",
+      "latest": "2026-12-28T17:10:24.274Z",
+      "spanDays": 30.136
+    },
+    {
+      "channel": "LG003/RLY2/CT2",
+      "records": 43826,
+      "archiveRows": 42929,
+      "first": "2026-11-28T13:55:00.000Z",
+      "latest": "2026-12-28T17:10:23.107Z",
+      "spanDays": 30.136
+    },
+    {
+      "channel": "LG003/RLY3/CT3",
+      "records": 43827,
+      "archiveRows": 42929,
+      "first": "2026-11-28T13:55:00.000Z",
+      "latest": "2026-12-28T17:10:23.669Z",
+      "spanDays": 30.136
+    },
+    {
+      "channel": "SIM001/RLY1/CT1",
+      "records": 43577,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:55:00.000Z",
+      "latest": "2026-12-28T17:10:23.063Z",
+      "spanDays": 30.011
+    },
+    {
+      "channel": "SIM005/RLY1/CT1",
+      "records": 43577,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:55:00.000Z",
+      "latest": "2026-12-28T17:10:23.039Z",
+      "spanDays": 30.011
+    },
+    {
+      "channel": "SIM005/RLY2/CT2",
+      "records": 43577,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:55:00.000Z",
+      "latest": "2026-12-28T17:10:28.412Z",
+      "spanDays": 30.011
+    },
+    {
+      "channel": "SIM005/RLY3/CT3",
+      "records": 43577,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:55:00.000Z",
+      "latest": "2026-12-28T17:10:27.816Z",
+      "spanDays": 30.011
+    },
+    {
+      "channel": "SIM005/RLY4/CT4",
+      "records": 43577,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:55:00.000Z",
+      "latest": "2026-12-28T17:10:27.816Z",
+      "spanDays": 30.011
+    },
+    {
+      "channel": "SIM005/RLY5/CT5",
+      "records": 43577,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:55:00.000Z",
+      "latest": "2026-12-28T17:10:28.412Z",
+      "spanDays": 30.011
+    },
+    {
+      "channel": "SIM008/RLY1/CT1",
+      "records": 43577,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:55:00.000Z",
+      "latest": "2026-12-28T17:10:25.292Z",
+      "spanDays": 30.011
+    },
+    {
+      "channel": "SIM008/RLY2/CT2",
+      "records": 43577,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:55:00.000Z",
+      "latest": "2026-12-28T17:10:27.210Z",
+      "spanDays": 30.011
+    },
+    {
+      "channel": "SIM008/RLY3/CT3",
+      "records": 43577,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:55:00.000Z",
+      "latest": "2026-12-28T17:10:27.743Z",
+      "spanDays": 30.011
+    },
+    {
+      "channel": "SIM008/RLY4/CT4",
+      "records": 43577,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:55:00.000Z",
+      "latest": "2026-12-28T17:10:29.017Z",
+      "spanDays": 30.011
+    },
+    {
+      "channel": "SIM008/RLY5/CT5",
+      "records": 43577,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:55:00.000Z",
+      "latest": "2026-12-28T17:10:30.147Z",
+      "spanDays": 30.011
+    },
+    {
+      "channel": "SIM008/RLY6/CT6",
+      "records": 43577,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:55:00.000Z",
+      "latest": "2026-12-28T17:10:31.349Z",
+      "spanDays": 30.011
+    },
+    {
+      "channel": "SIM008/RLY7/CT7",
+      "records": 43577,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:56:00.000Z",
+      "latest": "2026-12-28T17:10:33.708Z",
+      "spanDays": 30.01
+    },
+    {
+      "channel": "SIM008/RLY8/CT8",
+      "records": 43577,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:56:00.000Z",
+      "latest": "2026-12-28T17:10:34.310Z",
+      "spanDays": 30.01
+    },
+    {
+      "channel": "SIM010/RLY1/CT1",
+      "records": 43574,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:56:00.000Z",
+      "latest": "2026-12-28T17:10:46.346Z",
+      "spanDays": 30.01
+    },
+    {
+      "channel": "SIM010/RLY2/CT2",
+      "records": 43574,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:56:00.000Z",
+      "latest": "2026-12-28T17:10:47.548Z",
+      "spanDays": 30.01
+    },
+    {
+      "channel": "SIM010/RLY3/CT3",
+      "records": 43573,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:56:00.000Z",
+      "latest": "2026-12-28T17:10:04.244Z",
+      "spanDays": 30.01
+    },
+    {
+      "channel": "SIM010/RLY4/CT4",
+      "records": 43573,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:56:00.000Z",
+      "latest": "2026-12-28T17:10:05.444Z",
+      "spanDays": 30.01
+    },
+    {
+      "channel": "SIM010/RLY5/CT5",
+      "records": 43573,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:56:00.000Z",
+      "latest": "2026-12-28T17:10:13.853Z",
+      "spanDays": 30.01
+    },
+    {
+      "channel": "SIM010/RLY6/CT6",
+      "records": 43573,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:56:00.000Z",
+      "latest": "2026-12-28T17:10:13.857Z",
+      "spanDays": 30.01
+    },
+    {
+      "channel": "SIM010/RLY7/CT7",
+      "records": 43573,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:56:00.000Z",
+      "latest": "2026-12-28T17:10:13.857Z",
+      "spanDays": 30.01
+    },
+    {
+      "channel": "SIM010/RLY8/CT8",
+      "records": 43573,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:56:00.000Z",
+      "latest": "2026-12-28T17:10:14.508Z",
+      "spanDays": 30.01
+    },
+    {
+      "channel": "SIM010/RLY9/CT9",
+      "records": 43573,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:56:00.000Z",
+      "latest": "2026-12-28T17:10:16.056Z",
+      "spanDays": 30.01
+    },
+    {
+      "channel": "SIM010/RLY10/CT10",
+      "records": 43573,
+      "archiveRows": 42850,
+      "first": "2026-11-28T16:56:00.000Z",
+      "latest": "2026-12-28T17:10:17.522Z",
+      "spanDays": 30.01
+    }
+  ]
+}

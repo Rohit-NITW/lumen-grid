@@ -1,3 +1,5 @@
+import RelayControl from "../components/RelayControl";
+import { relayEndpoint } from "../channel";
 import { useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
 import {
@@ -233,7 +235,7 @@ export function BulbDetail({ bulb, onClose }) {
     status = useQuery(`/bulbs/${bulb.id}/status`, {}, { poll: true });
   return (
     <Modal
-      title={`${bulb.bulb_code} · ${bulb.hardware_id === "LG001" && config?.stage2_enabled ? "Device report history" : "Reading history"}`}
+      title={`${bulb.bulb_code} · ${bulb.hardware_id && config?.stage2_enabled ? "Device report history" : "Reading history"}`}
       onClose={onClose}
       wide
     >
@@ -245,19 +247,19 @@ export function BulbDetail({ bulb, onClose }) {
             ? "Firebase device " + bulb.hardware_id
             : "Group lighting point"}
       </p>
-      {bulb.hardware_id === "LG001" && config?.stage2_enabled && (
+      {bulb.hardware_id && config?.stage2_enabled && (
         <section aria-label="Single-channel gateway">
           <Link
             className="button secondary"
-            to="/gateways/LG001"
+            to={"/controllers?controller=" + encodeURIComponent(bulb.hardware_id)}
             onClick={onClose}
           >
             <Radio size={16} />
-            Gateway &amp; CT
+            View controller
           </Link>
         </section>
       )}
-      {bulb.hardware_id === "LG001" &&
+      {bulb.hardware_id &&
         !config?.stage2_enabled &&
         config?.stage2_console && (
           <a
@@ -270,7 +272,7 @@ export function BulbDetail({ bulb, onClose }) {
           </a>
         )}
       <QueryState query={status}>
-        {bulb.hardware_id === "LG001" && config?.stage2_enabled && (
+        {bulb.hardware_id && config?.stage2_enabled && (
           <h3 className="gateway-source-heading">Latest device report</h3>
         )}
         {status.data?.unavailable && (
@@ -467,7 +469,7 @@ export function BulbsPage() {
         <div className="table-toolbar">
           <div>
             <h2>Individual bulbs</h2>
-            <p>Latest reported status · Read-only</p>
+            <p>Select a bulb for readings and calibration.</p>
           </div>
           <div className="table-actions">
             <div className="search-box">
@@ -510,6 +512,7 @@ export function BulbsPage() {
                   <th>Bulb ID</th>
                   <th>Bulb name</th>
                   <th>Wattage</th>
+                  <th>Light switch</th>
                   <th>Current status</th>
                   {!config?.demo && <th>Current (A)</th>}
                   <th>Units consumed</th>
@@ -534,6 +537,7 @@ export function BulbsPage() {
                     <td>
                       <span className="wattage-pill">{b.wattage}W</span>
                     </td>
+                    <td><RelayControl compact endpoint={relayEndpoint(b, config)} name={b.bulb_name} bulbId={b.id} /></td>
                     <td>
                       <Status value={b.status} />
                       {b.reading?.scope === "group" && (

@@ -3,7 +3,7 @@ import { Bell, MapPin, Search } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useApp, useQuery } from "../context";
 export default function WorkspaceBar() {
-  const { t, selectedLocation, setSelectedLocation } = useApp();
+  const { user, t, selectedLocation, setSelectedLocation } = useApp();
   const sites = useQuery("/workspace/locations"),
     alerts = useQuery(
       "/alerts",
@@ -43,22 +43,44 @@ export default function WorkspaceBar() {
           onChange={(e) => {
             const id = e.target.value;
             setSelectedLocation(id);
+            if (location.pathname === "/reports") {
+              const current = new URLSearchParams(location.search);
+              [
+                "organization_id",
+                "division_id",
+                "device_id",
+                "group_id",
+                "location_id",
+              ].forEach((k) => current.delete(k));
+              if (id) current.set("location_id", id);
+              navigate(
+                { pathname: "/reports", search: current.toString() },
+                { replace: true },
+              );
+              return;
+            }
             if (
               ![
                 "/",
                 "/locations",
                 "/equipment",
                 "/controllers",
+                "/manage-bulbs",
+                "/calibration",
                 "/automation",
                 "/analytics",
                 "/alerts",
+                "/maintenance",
+                "/reports",
                 "/map",
               ].includes(location.pathname)
             )
               navigate(id ? "/locations/" + id : "/");
           }}
         >
-          <option value="">{t("All locations")}</option>
+          {!user.access_location_id && (
+            <option value="">{t("All locations")}</option>
+          )}
           {sites.data?.locations.map((l) => (
             <option value={l.id} key={l.id}>
               {l.name}

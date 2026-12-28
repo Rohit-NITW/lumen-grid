@@ -1,3 +1,4 @@
+import EquipmentPins from "../components/EquipmentPins";
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -19,7 +20,7 @@ const colors = {
   "Mixed load": "#3965a4",
   "Load ON": "#09835b",
   "Load OFF": "#67778a",
-  Unknown: "#64728a",
+  Unknown: "#64728a", Online:"#00845b", "Position only":"#64728a",
 };
 const loadText = (c) => (c.load === "MIXED" ? "Mixed" : (c.load ?? "Unknown"));
 function controlText(c) {
@@ -41,6 +42,8 @@ export default function SiteMap() {
     { location: selectedLocation || undefined },
     { poll: true },
   );
+  const pins=useQuery("/field/pins",{location_id:selectedLocation||undefined});
+  const [selectedPin,choosePin]=useState(null);
   const sites = useQuery("/workspace/locations");
   const [tiles, setTiles] = useState(false),
     [site, setSite] = useState(""),
@@ -101,14 +104,19 @@ export default function SiteMap() {
           setChoice([first.latitude, first.longitude].join(",")),
         );
     }
-    if (points.length)
+    const extra=pins.data?.markers || [];
+    for(const p of extra){
+      const label=document.createElement("span");label.textContent=[p.name,t(p.kind),t(p.status)].join(" · ");
+      L.circleMarker([p.latitude,p.longitude],{radius:p.kind==="pole"?5:8,color:colors[p.status]||colors.Unknown,fillColor:p.kind==="pole"?"#fff":colors[p.status]||colors.Unknown,fillOpacity:1}).addTo(map).bindTooltip(label).on("click",()=>choosePin(p));
+    }
+    if (points.length+extra.length)
       map.fitBounds(
-        L.latLngBounds(points.map((p) => [p.latitude, p.longitude])).pad(0.2),
+        L.latLngBounds([...points,...extra].map((p) => [p.latitude, p.longitude])).pad(0.2),
         { maxZoom: 15 },
       );
     return () => map.remove();
-  }, [list.data, tiles]);
-  useEffect(() => setChoice(null), [selectedLocation]);
+  }, [list.data, pins.data, tiles,t("Position only")]);
+  useEffect(() => {setChoice(null);choosePin(null);}, [selectedLocation]);
   async function save(e) {
     e.preventDefault();
     setSaving(true);
@@ -146,6 +154,7 @@ export default function SiteMap() {
         the gateway. Sensed load comes from the latest CT readings.
       </p>
       <div className="location-map" ref={area} />
+      <EquipmentPins pins={pins.data?.markers||[]} selected={selectedPin} choose={choosePin}/>
       {list.error && <p role="alert">{list.error}</p>}
       <div className="map-directory">
         {(list.data?.markers || [])

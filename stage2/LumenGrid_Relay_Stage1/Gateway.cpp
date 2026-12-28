@@ -5,6 +5,7 @@
 #include "RelayControl.h"
 #include "Watchdog.h"
 #include <Preferences.h>
+#include <esp_system.h>
 #include <cJSON.h>
 #include <esp_timer.h>
 #include <esp_system.h>
@@ -158,6 +159,18 @@ bool pollCaptureSettings() {
       request.integer("expiresAt"),upperNow()))appliedCaptureVersion=unsigned(version);
   return true;
 }
+uint32_t watchdogResets=0;
+const char* resetReason(){
+  switch(esp_reset_reason()){
+    case ESP_RST_POWERON:return "Power on";
+    case ESP_RST_SW:return "Software restart";
+    case ESP_RST_INT_WDT:case ESP_RST_TASK_WDT:case ESP_RST_WDT:return "Watchdog";
+    case ESP_RST_BROWNOUT:return "Brownout";
+    case ESP_RST_PANIC:return "Panic";
+    case ESP_RST_DEEPSLEEP:return "Deep sleep";
+    default:return "Other / unknown";
+  }
+}
 bool heartbeat(bool first) {
   if (!first && sessionStale()) return false;
   const int64_t sent=nowMs();
@@ -172,6 +185,15 @@ bool heartbeat(bool first) {
       ",\"queued\":"+String(acquisition::pendingCount.load())+
       ",\"dropped\":"+String(acquisition::dropped.load())+
       ",\"invalidWindows\":"+String(acquisition::rejected.load())+"}}";
+  }
+  if(extendedHealth){
+    payload.remove(payload.length()-1);
+    payload+=String(",\"details\":{\"uptimeSeconds\":")+String(static_cast<unsigned long>(nowMs()/1000))+
+      ",\"firmwareVersion\":\"LumenGrid CT 2.1\",\"hardwareVersion\":\"ESP32-WROOM-32UE\",\"resetReason\":"+quote(resetReason())+
+      ",\"watchdogResets\":"+String(watchdogResets);
+    const int dbm=cell::signalDbm();
+    if(dbm<0)payload+=String(",\"signalDbm\":")+String(dbm);
+    payload+="}}";
   }
   String body;
   const int healthCode=db("PUT","health",payload,body);
@@ -318,9 +340,17 @@ bool uploadWaveform() {
   const String bootId=String(id).substring(0,17);
   String body="{\"deviceId\":"+quote(DEVICE_ID)+",\"relayId\":"+quote(RELAY_ID)+",\"ctId\":"+quote(CT_ID)+",\"batchId\":"+quote(id)+",\"bootId\":"+quote(bootId.c_str())+
     ",\"sequence\":"+String(f.sequence)+",\"uptimeMs\":"+String((long long)f.uptimeMs)+",\"timeKnown\":"+(f.timestamp?"true":"false")+
-    ",\"timestamp\":"+String((long long)f.timestamp)+",\"output\":"+quote(f.output)+",\"sampleRateHz\":2000,\"sampleCount\":400,\"adcBits\":12,\"samples\":[";
-  for(unsigned i=0;i<waveform::sampleCount;i++){if(i)body+=',';body+=String(f.values[i]);}
-  body+="]}";
+    ",\"timestamp\":"+String((long long)f.timestamp)+",\"output\":"+quote(f.output)+",\"sampleRateHz\":2000,\"sampleCount\":400,\"adcBits\":12";
+  if(f.reportFormat==0x53) {
+    const auto stats=acquisition::summarize(f);
+    body+=String(",\"signal\":{\"offset\":")+String(stats.offset,5)+",\"rms\":"+String(stats.rms,5)+
+      ",\"filteredRms\":"+String(stats.filteredRms,5)+",\"cycleMad\":"+String(stats.cycleMad,5)+
+      ",\"clipped\":"+(stats.clipped?"true":"false")+",\"unstable\":"+(stats.unstable?"true":"false")+"}}";
+  } else {
+    body+=",\"samples\":[";
+    for(unsigned i=0;i<waveform::sampleCount;i++){if(i)body+=',';body+=String(f.values[i]);}
+    body+="]}";
+  }
   int status=cell::request("PUT",String("/stage2Raw")+channel+"?print=silent&auth="+token,body,reply);
   frameToSend="";
   if(status!=204 && status!=200)return deferWaveform(status);
@@ -351,7 +381,7 @@ bool pollProgram(){
     schedulePoll=SchedulePoll::Version;
     if(http==200){
       Json j(body);timeline::Plan candidate{};
-      if(offline::decode(j.p,candidate)&&offline::install(candidate)){
+      if(offline::decode(j.p,candidate)&&offline::install(candidate,j.item("site"))){
         loadedGeneration=candidate.generation;schedulePoll=SchedulePoll::Receipt;nextProgramPoll=nowMs()+100;
       }
     }
@@ -406,6 +436,12 @@ void gatewayBegin() {
 
   if (!offline::begin()) Serial.println("[SCHEDULE] Control inhibited. CT acquisition can continue.");
   if (!wd::begin(canUpload)) { Serial.println("[WDT] Setup failed; control stopped"); return; }
+  {Preferences counters;
+   if(counters.begin("lgHealth",false)){
+     watchdogResets=counters.getUInt("wd",0);
+     if(strcmp(resetReason(),"Watchdog")==0 && watchdogResets<UINT32_MAX)counters.putUInt("wd",++watchdogResets);
+     counters.end();
+   }}
   if(!acquisition::begin(bootNumber,bootSalt)){Serial.println("[CT] Persistent acquisition unavailable; relay service stopped"); return;}
   Serial.printf("[CT] ADC1 GPIO%d acquisition enabled. Reported relay output: %s\n",CT_ADC_PIN,relay::output());
   if (!canUpload) {

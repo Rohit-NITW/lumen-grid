@@ -70,6 +70,44 @@ try {
     base + "/divisions/" + own.division_id + "/bulbs/" + own.wattage,
   );
   await page.getByRole("link", { name: "LG001", exact: true }).click();
+  await page.getByRole("heading", { name: "Bulb history" }).waitFor();
+  const report = page.locator("#electrical-report");
+  await report.getByText("Simulated history", { exact: false }).waitFor();
+  for (const [label, days] of [
+    ["Last 30 days", 30],
+    ["Last 7 days", 7],
+  ]) {
+    const loaded = page.waitForResponse(
+      (r) =>
+        r.url().includes("/bulbs/" + own.id + "/overview") &&
+        r.url().includes("window=" + days + "d") &&
+        r.ok(),
+    );
+    await report.getByRole("button", { name: label, exact: true }).click();
+    const result = await (await loaded).json();
+    assert.equal(result.rows.length, days);
+    assert.ok(
+      result.totals.coveragePercent > 90 &&
+        result.totals.coveragePercent <= 100,
+    );
+    await report.getByRole("img", { name: "Current history" }).waitFor();
+    assert.equal(await report.locator(".recharts-line").count(), 1);
+  }
+  await report.getByRole("checkbox", { name: "Minimum" }).check();
+  assert.equal(await report.locator(".recharts-line").count(), 2);
+  await report.getByRole("checkbox", { name: "Minimum" }).uncheck();
+  for (const [tab, label] of [
+    ["Units", "Electricity consumption"],
+    ["Hours", "Operating time"],
+    ["Cost", "Electricity cost"],
+  ]) {
+    await report.getByRole("combobox", { name: "Graph", exact: true }).selectOption(tab);
+    await report.getByRole("img", { name: label + " history" }).waitFor();
+  }
+  await page
+    .locator(".bulb-options summary")
+    .filter({ hasText: "Advanced details" })
+    .click();
   await page.getByRole("heading", { name: "Consumption summary" }).waitFor();
   let liveReads = 0;
   page.on("response", (r) => {
@@ -81,7 +119,7 @@ try {
     )
       liveReads++;
   });
-  await page.getByLabel("Time period", { exact: true }).selectOption("live");
+  await page.getByRole("button", { name: "Live", exact: true }).click();
   await page.getByText(/Refreshing every 5 seconds/).waitFor();
   await new Promise((resolve, reject) => {
     const t = setTimeout(() => {
@@ -100,6 +138,8 @@ try {
     ["Edit bulb", "Edit bulb details"],
     ["Delete bulb", "Do you want to remove this bulb?"],
   ]) {
+    if (button === "Delete bulb")
+      await page.getByText("More options", { exact: true }).click();
     await page.getByRole("button", { name: button, exact: true }).click();
     await page
       .getByRole("dialog", { name: title })
@@ -122,14 +162,14 @@ try {
   await page
     .locator('.search-results a[href="/bulbs/' + own.id + '/overview"]')
     .click();
-  await page.getByRole("heading", { name: "Consumption summary" }).waitFor();
-  await page.getByLabel("Time period", { exact: true }).selectOption("1h");
-  await page.getByRole("button", { name: "Current", exact: true }).click();
+  await page.getByRole("heading", { name: "Bulb history" }).waitFor();
+  await page.getByLabel("More time periods").selectOption("1h");
+  await page.getByRole("combobox", { name: "Graph", exact: true }).selectOption("Current");
   await page.getByRole("button", { name: "Show table", exact: true }).click();
-  await page.getByRole("columnheader", { name: "Bulb average (A)" }).waitFor();
+  await page.getByRole("columnheader", { name: "Average (A)" }).waitFor();
   for (const group of ["daily", "weekly", "monthly"])
-    await page.getByLabel("Group by").selectOption(group);
-  await page.getByLabel("Time period", { exact: true }).selectOption("custom");
+    await page.getByRole("combobox", {name:"Group by",exact:true}).selectOption(group);
+  await page.getByRole("button", { name: "Custom", exact: true }).click();
   await page.getByText("Through", { exact: true }).waitFor();
   await page
     .getByRole("button", { name: "Report history", exact: true })

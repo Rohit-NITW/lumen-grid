@@ -586,3 +586,31 @@ test("CT-only operator-observed cycles use fresh ADC windows with inhibited outp
   await f.coord.sync(c);
   assert.equal(f.storage.session(k).status, "failed");
 });
+
+test("a lost supervision lease prevents the next automatic command", async (t) => {
+  const f = fixture(), cfg = { ...c, automaticCommissioned: true };
+  t.after(() => f.storage.close());
+  await f.coord.operate(cfg, "start", {
+    mode: "automatic", supervised: true, confirmAutomatic: true,
+  }, "operator");
+  const id = f.storage.session(k).id;
+  await assert.rejects(f.coord.operate(cfg, "supervise", {sessionId:id}, "another"));
+  f.advance(20000);
+  await f.coord.operate(cfg, "supervise", {sessionId:id}, "operator");
+  assert.equal(f.storage.session(k).supervisionUntil, f.now() + 45000);
+  f.advance(46000);
+  await f.coord.sync(cfg);
+  assert.equal(f.storage.session(k).status, "failed");
+  assert.equal(f.io.issued.length, 0);
+});
+test("stopping simulated automatic capture preserves the active profile and uses simulation feedback", async (t) => {
+  const f = fixture(); t.after(() => f.storage.close());
+  Object.assign(f.io.health, {mode:"TEST", output:"DISABLED"});
+  await f.coord.operate(c,"start",{mode:"observed", confirmBench:true, reviewAuto:true, simulated:true}, "operator");
+  await f.coord.operate(c,"stop",{},"operator");
+  const result = f.storage.session(k);
+  assert.equal(result.status,"cancelled");
+  assert.match(result.message,/virtual light/);
+  assert.doesNotMatch(result.message,/physical/);
+  assert.equal(f.io.issued.length,0);
+});

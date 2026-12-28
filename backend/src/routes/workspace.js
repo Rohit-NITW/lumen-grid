@@ -47,9 +47,9 @@ workspaceRouter.get("/search", async (req, res) => {
     `WITH matches AS (
     SELECT l.location_name AS name,'Location' AS kind,'/locations/'||l.id AS href,l.id AS location_id,l.location_name AS terms FROM locations l
     UNION ALL SELECT d.division_name,'Street / division','/divisions/'||d.id,d.location_id,d.division_name FROM divisions d
-    UNION ALL SELECT c.name,'Controller','/equipment?controller='||c.device_id,d.location_id,concat_ws(' ',c.device_id,c.name,c.kind) FROM equipment_controllers c JOIN divisions d ON d.id=c.division_id
-    UNION ALL SELECT r.name,'Relay group','/equipment?controller='||c.device_id||'&relay='||r.relay_key,d.location_id,concat_ws(' ',c.device_id,r.name,r.relay_key)
-      FROM equipment_relays r JOIN equipment_controllers c ON c.id=r.controller_id JOIN divisions d ON d.id=r.division_id
+    UNION ALL SELECT concat_ws(' · ',c.display_id,c.name),'Controller','/controllers?controller='||c.device_id,d.location_id,concat_ws(' ',c.device_id,c.display_id,c.name,c.kind) FROM equipment_controllers c JOIN divisions d ON d.id=c.division_id WHERE c.archived_at IS NULL
+    UNION ALL SELECT r.name,'Relay group','/controllers?controller='||c.device_id||'&relay='||r.relay_key,d.location_id,concat_ws(' ',c.device_id,c.display_id,r.name,r.relay_key)
+      FROM equipment_relays r JOIN equipment_controllers c ON c.id=r.controller_id JOIN divisions d ON d.id=r.division_id WHERE c.archived_at IS NULL
     UNION ALL SELECT b.bulb_code||' · '||b.bulb_name,'Bulb','/bulbs/'||b.id||'/overview',d.location_id,concat_ws(' ',b.bulb_code,b.hardware_id,b.bulb_name)
       FROM bulbs b JOIN divisions d ON d.id=b.division_id WHERE b.is_active)
     SELECT name,kind,href FROM matches WHERE ($2::integer IS NULL OR location_id=$2) AND strpos(lower(terms),lower($1))>0
@@ -64,7 +64,7 @@ workspaceRouter.get("/map", async (req, res) => {
     : null;
   const markers = await select(
     `WITH sites AS (
-    SELECT c.id AS controller_id,d.location_id FROM equipment_controllers c JOIN divisions d ON d.id=c.division_id
+    SELECT c.id AS controller_id,d.location_id FROM equipment_controllers c JOIN divisions d ON d.id=c.division_id WHERE c.archived_at IS NULL
     UNION SELECT r.controller_id,d.location_id FROM equipment_relays r JOIN divisions d ON d.id=r.division_id
   ) SELECT c.device_id,c.name,l.id AS location_id,l.location_name AS location,m.latitude,m.longitude,
     count(r.id)::int AS relays,
@@ -86,7 +86,7 @@ workspaceRouter.get("/map", async (req, res) => {
     LEFT JOIN LATERAL (SELECT jsonb_build_object('kind',o.kind,'state',o.state,'active_from',o.active_from) AS item
       FROM automation_overrides o WHERE o.group_id=r.id AND o.cancelled_at IS NULL AND o.active_from<=now()
       AND (o.expires_at IS NULL OR o.expires_at>now()) ORDER BY CASE WHEN o.kind='manual' THEN 0 ELSE 1 END,o.id DESC LIMIT 1) active_override ON true
-    WHERE ($1::integer IS NULL OR l.id=$1) GROUP BY c.id,l.id,m.latitude,m.longitude ORDER BY l.location_name,c.name`,
+    WHERE c.archived_at IS NULL AND ($1::integer IS NULL OR l.id=$1) GROUP BY c.id,l.id,m.latitude,m.longitude ORDER BY l.location_name,c.name`,
     [location],
   );
   const store = getStage2Storage(),

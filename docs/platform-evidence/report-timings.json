@@ -1,0 +1,157 @@
+{
+  "today": {
+    "ms": 571,
+    "count": 41,
+    "sources": 38,
+    "kwh": 135.44568225833268,
+    "cost": 1083.5654580666614,
+    "coverage": 91.5006817939837,
+    "samples": 69348,
+    "methods": [
+      "rated-load",
+      "simulated-meter"
+    ],
+    "bins": 0
+  },
+  "week": {
+    "ms": 2215,
+    "count": 41,
+    "sources": 38,
+    "kwh": 1010.4481822583313,
+    "cost": 8083.58545806665,
+    "coverage": 92.48668669114353,
+    "samples": 397596,
+    "methods": [
+      "rated-load",
+      "simulated-meter"
+    ],
+    "bins": 7
+  },
+  "month-summary": {
+    "ms": 5995,
+    "count": 41,
+    "sources": 38,
+    "kwh": 4072.8731822573795,
+    "cost": 32582.985458059036,
+    "coverage": 92.60360117415804,
+    "samples": 1546464,
+    "methods": [
+      "rated-load",
+      "simulated-meter"
+    ],
+    "bins": 0
+  },
+  "threeHomeRequestsMs": 5995,
+  "cold-today": {
+    "ms": 345,
+    "count": 41,
+    "sources": 38,
+    "kwh": 135.47378133888824,
+    "cost": 1083.790250711106,
+    "coverage": 91.51921412505101,
+    "samples": 69364,
+    "methods": [
+      "rated-load",
+      "simulated-meter"
+    ],
+    "bins": 0
+  },
+  "cold-week": {
+    "ms": 1872,
+    "count": 41,
+    "sources": 38,
+    "kwh": 1010.4762813388868,
+    "cost": 8083.810250711094,
+    "coverage": 92.48920523059448,
+    "samples": 397612,
+    "methods": [
+      "rated-load",
+      "simulated-meter"
+    ],
+    "bins": 7
+  },
+  "cold-month": {
+    "ms": 6111,
+    "count": 41,
+    "sources": 38,
+    "kwh": 4072.9012813379354,
+    "cost": 32583.210250703483,
+    "coverage": 92.60422699848334,
+    "samples": 1546480,
+    "methods": [
+      "rated-load",
+      "simulated-meter"
+    ],
+    "bins": 0
+  },
+  "threeColdRequestsMs": 6112,
+  "month": {
+    "ms": 6305,
+    "count": 41,
+    "sources": 38,
+    "kwh": 4072.9166885416867,
+    "cost": 32583.333508333493,
+    "coverage": 92.6041729189688,
+    "samples": 1546491,
+    "methods": [
+      "rated-load",
+      "simulated-meter"
+    ],
+    "bins": 28
+  },
+  "yesterday": {
+    "ms": 219,
+    "count": 41,
+    "sources": 38,
+    "kwh": 145.8145000000002,
+    "cost": 1166.5160000000017,
+    "coverage": 92.64227642276423,
+    "samples": 54708,
+    "methods": [
+      "rated-load"
+    ],
+    "bins": 24
+  },
+  "year": {
+    "ms": 6407,
+    "count": 41,
+    "sources": 38,
+    "kwh": 4391.386698873848,
+    "cost": 35131.093590990786,
+    "coverage": 7.7032393042722385,
+    "samples": 1664699,
+    "methods": [
+      "rated-load",
+      "simulated-meter"
+    ],
+    "bins": 0
+  },
+  "hierarchy": {
+    "ms": 173,
+    "count": 1,
+    "sources": 1,
+    "kwh": 98.7684883333319,
+    "cost": 790.1479066666552,
+    "coverage": 99.91174993528782,
+    "samples": 40697,
+    "methods": [
+      "rated-load",
+      "simulated-meter"
+    ],
+    "bins": 28
+  },
+  "second-circuit": {
+    "ms": 162,
+    "count": 1,
+    "sources": 1,
+    "kwh": 59.36298469999918,
+    "cost": 474.90387759999345,
+    "coverage": 99.91339148085848,
+    "samples": 40676,
+    "methods": [
+      "rated-load",
+      "simulated-meter"
+    ],
+    "bins": 28
+  }
+}

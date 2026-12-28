@@ -1,4 +1,5 @@
 import { z } from "zod";
+import SunCalc from "../vendor/suncalc/suncalc-1.9.0.cjs";
 const dayMs = 86400000,
   minute = 60000;
 const validDay = (s) =>
@@ -84,44 +85,12 @@ export function instant(day, minutes, z) {
   return valid.length ? Math.min(...valid) : null; // Spring gaps have no instant; fall overlaps take first occurrence.
 }
 export function solarDay(day, site, correction) {
-  const date = new Date(day),
-    y = date.getUTCFullYear(),
-    days = (Date.UTC(y + 1, 0, 1) - Date.UTC(y, 0, 1)) / dayMs;
-  const gamma = (2 * Math.PI * ((date - Date.UTC(y, 0, 1)) / dayMs)) / days,
-    rad = Math.PI / 180;
-  const eq =
-    229.18 *
-    (0.000075 +
-      0.001868 * Math.cos(gamma) -
-      0.032077 * Math.sin(gamma) -
-      0.014615 * Math.cos(2 * gamma) -
-      0.040849 * Math.sin(2 * gamma));
-  const decl =
-    0.006918 -
-    0.399912 * Math.cos(gamma) +
-    0.070257 * Math.sin(gamma) -
-    0.006758 * Math.cos(2 * gamma) +
-    0.000907 * Math.sin(2 * gamma) -
-    0.002697 * Math.cos(3 * gamma) +
-    0.00148 * Math.sin(3 * gamma);
-  const ratio =
-    Math.cos(90.833 * rad) / (Math.cos(site.latitude * rad) * Math.cos(decl)) -
-    Math.tan(site.latitude * rad) * Math.tan(decl);
-  const angle = Math.acos(ratio) / rad,
-    noon = 720 - 4 * site.longitude - eq;
-  const get = (sign) =>
-    Number.isFinite(angle)
-      ? localMinutes(
-          Date.parse(day) + Math.round(noon + sign * 4 * angle) * minute,
-          site.timezone,
-        )
-      : null;
-  return {
-    day,
-    sunrise: correction?.sunrise ?? get(-1),
-    sunset: correction?.sunset ?? get(1),
-    source: correction?.source ?? "calculated",
-  };
+  const noon=instant(day,720,site.timezone);
+  const times=noon==null ? {} : SunCalc.getTimes(new Date(noon),site.latitude,site.longitude);
+  const minuteAt = value => value && Number.isFinite(+value) ? localMinutes(+value,site.timezone) : null;
+  return {day, sunrise:correction?.sunrise ?? minuteAt(times.sunrise), sunset:correction?.sunset ?? minuteAt(times.sunset),
+    source:correction?.source ?? "calculated"};
+
 }
 export function calendar(first, count, site, corrections = {}) {
   return Array.from({ length: count }, (_, n) => {

@@ -38,10 +38,10 @@
                 ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 2147483647"
               },
               "normalSeconds": {
-                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 5 && newData.val() <= 60"
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 5 && newData.val() <= 300"
               },
               "effectiveSeconds": {
-                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 2 && newData.val() <= 60"
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 2 && newData.val() <= 300"
               },
               "queued": {
                 ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 128"
@@ -51,6 +51,33 @@
               },
               "invalidWindows": {
                 ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 4294967295"
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "details": {
+              ".validate": "newData.hasChildren(['uptimeSeconds','firmwareVersion'])",
+              "uptimeSeconds": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10000000000 && newData.val() % 1 === 0"
+              },
+              "watchdogResets": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 4294967295 && newData.val() % 1 === 0"
+              },
+              "signalDbm": {
+                ".validate": "newData.isNumber() && newData.val() >= -140 && newData.val() <= -20 && newData.val() % 1 === 0"
+              },
+              "firmwareVersion": {
+                ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 80"
+              },
+              "hardwareVersion": {
+                ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 80"
+              },
+              "resetReason": {
+                ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 80"
+              },
+              "contactorState": {
+                ".validate": "newData.val() === 'OPEN' || newData.val() === 'CLOSED'"
               },
               "$other": {
                 ".validate": false
@@ -165,7 +192,7 @@
         "RLY1": {
           "CT1": {
             ".write": "auth != null && root.child('gatewayRegistry').child($device).child('enabled').val() === true && root.child('gatewayRegistry').child($device).child('writerUid').val() === auth.uid && newData.exists() && (!data.child('bootId').exists() || newData.child('batchId').val() === data.child('batchId').val() || root.child('stage2Ack').child($device).child('RLY1').child('CT1').child('batchId').val() === data.child('batchId').val())",
-            ".validate": "newData.hasChildren(['deviceId', 'relayId', 'ctId', 'batchId', 'timestamp', 'output', 'sampleRateHz', 'sampleCount', 'adcBits', 'samples', 'bootId', 'uptimeMs', 'sequence', 'timeKnown']) && ((newData.child('timeKnown').val() === true && newData.child('timestamp').val() >= 1700000000000 && newData.child('timestamp').val() <= now + 5000) || (newData.child('timeKnown').val() === false && newData.child('timestamp').val() === 0))",
+            ".validate": "newData.hasChildren(['deviceId', 'relayId', 'ctId', 'batchId', 'timestamp', 'output', 'sampleRateHz', 'sampleCount', 'adcBits', 'bootId', 'uptimeMs', 'sequence', 'timeKnown']) && ((newData.child('timeKnown').val() === true && newData.child('timestamp').val() >= 1700000000000 && newData.child('timestamp').val() <= now + 5000) || (newData.child('timeKnown').val() === false && newData.child('timestamp').val() === 0)) && (newData.hasChild('samples') !== newData.hasChild('signal')) && (!data.exists() || data.child('batchId').val() !== newData.child('batchId').val() || data.hasChild('signal') === newData.hasChild('signal'))",
             "deviceId": {
               ".validate": "newData.val() === $device"
             },
@@ -213,6 +240,30 @@
             },
             "timeKnown": {
               ".validate": "newData.isBoolean() && (!data.parent().child('bootId').exists() || data.parent().child('batchId').val() !== newData.parent().child('batchId').val() || newData.val() === data.val())"
+            },
+            "signal": {
+              ".validate": "newData.hasChildren(['offset','rms','filteredRms','cycleMad','clipped','unstable'])",
+              "offset": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 4095 && (!data.parent().parent().child('bootId').exists() || data.parent().parent().child('batchId').val() !== newData.parent().parent().child('batchId').val() || newData.val() === data.val())"
+              },
+              "rms": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 4095 && (!data.parent().parent().child('bootId').exists() || data.parent().parent().child('batchId').val() !== newData.parent().parent().child('batchId').val() || newData.val() === data.val())"
+              },
+              "filteredRms": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 4095 && (!data.parent().parent().child('bootId').exists() || data.parent().parent().child('batchId').val() !== newData.parent().parent().child('batchId').val() || newData.val() === data.val())"
+              },
+              "cycleMad": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 4095 && (!data.parent().parent().child('bootId').exists() || data.parent().parent().child('batchId').val() !== newData.parent().parent().child('batchId').val() || newData.val() === data.val())"
+              },
+              "clipped": {
+                ".validate": "newData.isBoolean() && (!data.parent().parent().child('bootId').exists() || data.parent().parent().child('batchId').val() !== newData.parent().parent().child('batchId').val() || newData.val() === data.val())"
+              },
+              "unstable": {
+                ".validate": "newData.isBoolean() && (!data.parent().parent().child('bootId').exists() || data.parent().parent().child('batchId').val() !== newData.parent().parent().child('batchId').val() || newData.val() === data.val())"
+              },
+              "$other": {
+                ".validate": false
+              }
             }
           }
         }
@@ -276,6 +327,30 @@
     "relayCommissioning": {
       ".read": false,
       ".write": false
+    },
+    "gatewayCapabilities": {
+      "$device": {
+        ".write": "auth != null && root.child('gatewayRegistry').child($device).child('enabled').val() === true && root.child('gatewayRegistry').child($device).child('writerUid').val() === auth.uid && newData.exists()",
+        ".validate": "newData.hasChildren(['hardwareModel'])",
+        "hardwareModel": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 120"
+        },
+        "relayKeys": {
+          "$index": {
+            ".validate": "$index.matches(/^(0|[1-9][0-9]*)$/) && newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,64}$/)"
+          },
+          ".validate": "newData.hasChildren() && newData.hasChild('0')"
+        },
+        "ctKeys": {
+          "$index": {
+            ".validate": "$index.matches(/^(0|[1-9][0-9]*)$/) && newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,64}$/)"
+          },
+          ".validate": "newData.hasChildren() && newData.hasChild('0')"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
     }
   }
 }

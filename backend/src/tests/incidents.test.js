@@ -24,6 +24,7 @@ test("group incidents open once, authorize acknowledgement and recover after fre
     try {
       await sequelize.transaction(async (tx) => {
         if (group) {
+          await sequelize.query("DELETE FROM service_tickets WHERE incident_id IN (SELECT id FROM equipment_incidents WHERE group_id=$1)", {bind:[group.id],transaction:tx});
           for (const table of ["equipment_incidents", "equipment_fault_state"])
             await sequelize.query(
               "DELETE FROM " + table + " WHERE group_id=$1",

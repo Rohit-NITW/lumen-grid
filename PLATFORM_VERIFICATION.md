@@ -1,5 +1,24 @@
 # Candela Technologies Stage 2 acceptance report
 
+## Operator review on 28 December 2026
+
+The existing `platform/stage2` portal was backed up and tested locally with the NITW Entrance streetlight, four virtual gateways and six simulator channels. The operator entry point is [Entrance streetlight](http://127.0.0.1:4384/bulbs/1/overview). A new browser session can choose **Use demo moderator**, then **Sign in**.
+
+| Check | Result |
+| --- | --- |
+| Bulb control | Chrome found the keyboard-accessible switch above the fold at 1280 × 800 and 390 × 844. Opening the page sent zero relay commands. LG001 reported separate TEST receipts and fresh CT readings of 0.147 A ON and 0.004 A OFF in one run. |
+| Shared relay and faults | The HM201 shared circuit listed six affected lights. Cancelling sent zero commands. Both open pages showed the induced missing-load fault, then recovered to 0.885 A ON and 0.025 A OFF. The other relay retained its command ID. |
+| Automatic calibration | The mobile LG001 bulb wizard accepted 0.146 A, collected six distinct OFF/ON captures, and saved a profile with a detected ON current of 0.145 A. The LG011 group test separately verified mA conversion, affected-light confirmation, cancellation and authorized profile restoration. |
+| Recovery | Suspending the LG001 simulator made the switch unavailable after heartbeat expiry. Retry left it unavailable until a new heartbeat arrived. Stopping Firebase database responses disabled the control. After a full Auth/RTDB emulator restart, the open page recovered and retained the LG001 calibration and last command ID. An interrupted app initialization displayed a working Retry action and returned the moderator to the original bulb URL. |
+| Inventory and history | Browser checks covered renaming, archiving and restoring bulbs, organization management, 7-day and 30-day reporting, optional curves, missing readings, mobile layout, and CSV, XLSX and PNG downloads. |
+| Physical inhibition | The host firmware checks exercised GPIO32 acquisition with relay output disabled and rejected missing pin, polarity and bench approval. FIFO recovery, acknowledgement loss and duplicate handling passed. Physical switching remains pending hardware commissioning. |
+
+The final backend suite passed 65 tests against a disposable PostgreSQL database. All 27 Stage 2 and history fixture tests passed. The history regression also advanced the clock 45 days, checked recent coverage and verified that restarting a second time added no duplicate readings.
+
+Before the update the original bulb page had neither an ON/OFF switch nor a calibration button. An old virtual session displayed a physical inspection warning after cancellation. The local portal process was absent while its database and gateway processes were still alive. The Firebase emulator log recorded a Java heap exhaustion and shutdown of the database namespace even though its port remained open. Pending virtual uploads were also retransmitted every second while waiting for receipt. The review now checks database responses, backs off duplicate uploads, bounds reads and supervises/restarts the local services. Holding the Java process unresponsive with its port still open triggered an automatic emulator replacement. LG001 then produced a fresh heartbeat.
+
+The original weekly LG001 coverage was 4.87%. Six of the preceding days had approximately 14 minutes of fixture history each. The chart now distinguishes missing coverage and suppresses weak period comparisons. The 30-day demonstration archive is confined to simulation. The running portal reported 99.61% weekly and 99.70% monthly coverage after updating the demonstration history. The corresponding bulb API requests took 84 ms and 178 ms on the review machine.
+
 ## Release scope and evidence
 
 The target is the existing Candela portal, extended from local commit `b0ad3b7`. Its React interface, Express API, PostgreSQL inventory, persistent SQLite CT processor and Firebase Auth/Realtime Database emulators were exercised together. The local review uses a real browser and synthetic gateway identities. Waveforms, receipts, historical bills and program acknowledgements in that environment are simulated. No hardware was flashed, no contact was operated, and no production rule, user, database or Render service was changed.

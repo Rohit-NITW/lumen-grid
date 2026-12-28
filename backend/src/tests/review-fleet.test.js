@@ -2,7 +2,7 @@ import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { sequelize } from "../models/index.js";
 import { seedPlaces } from "../../../scripts/review/fleet-seed.mjs";
-import { fleet } from "../../../scripts/review/fleet.mjs";
+import { fleet, inventory, capabilities } from "../../../scripts/review/fleet.mjs";
 
 after(() => sequelize.close());
 
@@ -16,15 +16,34 @@ test("the local fleet fixture preserves edits and seeds one copy of each channel
       "UPDATE bulbs SET bulb_code='HOST-RENAMED' WHERE bulb_code='HOST-01'",
     );
     await seedPlaces(tx);
-    for (const g of fleet.slice(1)) {
+    for (const g of inventory.filter(group => !group.originalBulbs)) {
       const [row] = await query(
-        "SELECT tg.bulb_count,tg.installed_watts,r.ct_key FROM equipment_relays r JOIN equipment_controllers c ON c.id=r.controller_id JOIN equipment_group_totals tg ON tg.group_id=r.id WHERE c.device_id=$1 AND r.relay_key=$2",
+        "SELECT tg.bulb_count,tg.installed_watts,r.ct_key,d.division_name,l.location_name FROM equipment_relays r JOIN equipment_controllers c ON c.id=r.controller_id JOIN equipment_group_totals tg ON tg.group_id=r.id JOIN divisions d ON d.id=r.division_id JOIN locations l ON l.id=d.location_id WHERE c.device_id=$1 AND r.relay_key=$2",
         [g.device, g.relay],
       );
       assert.equal(row.bulb_count, g.count);
-      assert.equal(row.installed_watts, 30 * g.count);
+      assert.equal(row.installed_watts, (g.watts || 30) * g.count);
       assert.equal(row.ct_key, g.ct);
+      assert.equal(row.location_name, g.site);
+      assert.equal(row.division_name, g.division);
     }
+    assert.equal(new Set(inventory.map(g => g.site)).size, 3);
+    assert.ok(capabilities.size >= 5);
+    for (const [device, report] of capabilities) {
+      const [controller] = await query(
+        "SELECT supported_relay_count,supported_ct_count,capability_source FROM equipment_controllers WHERE device_id=$1", [device],
+      );
+      assert.equal(controller.supported_relay_count, report.relayKeys.length);
+      assert.equal(controller.supported_ct_count, report.ctKeys.length);
+      assert.equal(controller.capability_source, "simulation");
+    }
+    const unmapped = inventory.filter(group => group.ct === null);
+    assert.ok(unmapped.length > 0);
+    const shared = inventory.filter(group => group.ct && inventory.some(peer =>
+      peer.device === group.device && peer.relay !== group.relay && peer.ct === group.ct));
+    assert.ok(shared.length >= 2);
+    for (const example of [...shared, ...unmapped])
+      assert.ok(!fleet.includes(example), "no attributable current is generated on an ambiguous mapping");
     assert.equal(
       (await query("SELECT 1 FROM bulbs WHERE bulb_code='HOST-01'")).length,
       0,
