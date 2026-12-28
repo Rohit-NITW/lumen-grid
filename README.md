@@ -2,7 +2,9 @@
 
 A lighting dashboard for a campus or facilities team. An approved admin monitors bulbs and consumption. A moderator reviews admin registrations, creates inventory, and edits the electricity unit cost.
 
-## Deploy to Render
+Open [the complete website guide](COMPLETE_WEBSITE.md) for the native LG001 page, local simulated review, calibration, estimated energy and Stage 2 hosting instructions.
+
+## Deploy the inventory portal to Render
 
 1. In Google Cloud Console, select the Firebase project that owns your hardware database. Under **IAM & Admin → Service Accounts**, create a dedicated reader account and grant **Firebase Realtime Database Viewer** (`roles/firebasedatabase.viewer`). Under the account’s **Keys → Add key → Create new key**, download a JSON key. Keep it private. Existing hardware writers and Firebase rules can stay as configured. [Firebase IAM roles](https://firebase.google.com/docs/projects/iam/roles-predefined-product) · [Authenticated database reads](https://firebase.google.com/docs/database/rest/auth)
 2. Commit the project changes, including the new files and `render.yaml`, and push to a Git repository you control. Keep the JSON key outside the repository. The project ignores local environment files, database files, and dependencies.
@@ -30,12 +32,12 @@ These addresses are application login IDs. You can replace them with addresses y
 ### Connect a bulb
 
 1. Sign in as moderator and open **Manage inventory**.
-2. Choose **Add location**, then **Add division** inside that location. For example, create the location **Administrative block** and the division **NITW**.
+2. Choose **Add location**, then **Add division** inside that location. For example, create the location **NITW** and the division **Administrative Block**.
 3. Select **Add bulb**, select that location and division, then enter the bulb name, rated wattage and exact hardware ID. IDs such as `LG001` and `LG002` are unique across all locations. Add `LG001` to check the device in the supplied samples.
 4. Under **Locations**, open the location, division and wattage. The bulb row shows the reported state, current in amps, and the hardware timestamp. Click the bulb ID to see reading history. The backend checks registered bulbs every 15 seconds after the preceding scan finishes. Visible dashboard pages refresh every 30 seconds.
 5. Add a bulb such as `LG003` before its hardware is online. Its inventory remains visible with `-` for missing readings. Once the matching device writes a sample, the dashboard picks it up automatically.
 
-The Blueprint already contains your existing Firebase database URL. The reader fetches only `devices/<exact bulb ID>/readings` and checks the case-sensitive `deviceId` inside each sample. A gateway registration alone supplies no readings. The site only reads Firebase. All accounts, approval history, inventory, tariffs and the local reporting history live in PostgreSQL.
+The Blueprint already contains your existing Firebase database URL. The reader fetches only `devices/<exact bulb ID>/readings` and checks the case-sensitive `deviceId` inside each sample. A gateway registration alone supplies no readings. The inventory reader only reads this branch. The optional Stage 2 service also exchanges waveform receipts and TEST commands through its own Firebase branches. All accounts, approval history, inventory, tariffs and the local reporting history live in PostgreSQL.
 
 Example hardware record at `devices/LG001/readings/-P7WAcAGxTCUJtqZ6anN`:
 
@@ -49,7 +51,7 @@ If a bulb stays blank, open its details. A Firebase access error is shown separa
 
 ## Local development
 
-Use Node 22.12 or newer. Install packages with `npm ci`. For live mode, configure the root `.env` from `.env.example`, set `DEMO_MODE=false`, and supply the PostgreSQL connection, a random session secret, both bootstrap passwords, Firebase URL and reader JSON. Use a single-quoted, one-line JSON value in a local dotenv file to preserve the private key’s escaped newlines. Render accepts the original JSON directly. With a running PostgreSQL database:
+Use Node 22.13 or newer. Install packages with `npm ci`. For live mode, configure the root `.env` from `.env.example`, set `DEMO_MODE=false`, and supply the PostgreSQL connection, a random session secret, both bootstrap passwords, Firebase URL and reader JSON. Use a single-quoted, one-line JSON value in a local dotenv file to preserve the private key’s escaped newlines. Render accepts the original JSON directly. With a running PostgreSQL database:
 
 ```sh
 npm run build
@@ -60,4 +62,4 @@ Open `http://localhost:4000`. For local hot reload, run `npm run dev`. The embed
 
 For an isolated sample workspace in a fresh checkout, `npm run setup:demo` creates a demo environment, then `npm run dev` starts PostgreSQL, Express and Vite. Open `http://localhost:5173`. The demo sign-in buttons populate sample credentials. Production always uses Firebase mode.
 
-Run `npm run build` followed by `npm test` for the migration and API tests. The test runner starts its own temporary PostgreSQL cluster. Docker Compose is also supported for local development with `docker compose up --build` and the variables in `.env.example`.
+Install the Stage 2 test dependencies with `npm ci --prefix stage2/Backend`. Run `npm run build` followed by `npm test` for the migration and API tests. The test runner starts its own temporary PostgreSQL cluster. Docker Compose is also supported for local development with `docker compose up --build` and the variables in `.env.example`.

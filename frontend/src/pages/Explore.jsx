@@ -228,12 +228,21 @@ function BulbDetail({ bulb, onClose }) {
     }, { poll: true }),
     status = useQuery(`/bulbs/${bulb.id}/status`, {}, { poll: true });
   return (
-    <Modal title={`${bulb.bulb_code} · Reading history`} onClose={onClose} wide>
+    <Modal title={`${bulb.bulb_code} · ${bulb.bulb_code === "LG001" && config?.stage2_enabled ? "Device report history" : "Reading history"}`} onClose={onClose} wide>
       <p className="modal-description">
         {bulb.bulb_name} · {bulb.wattage}W ·{" "}
         {config?.demo ? bulb.controller_id : "Firebase device " + bulb.bulb_code}
       </p>
+      {bulb.bulb_code === "LG001" && config?.stage2_enabled && (
+        <section aria-label="Single-channel gateway">
+          <Link className="button secondary" to="/gateways/LG001" onClick={onClose}><Radio size={16} />Gateway &amp; CT</Link>
+        </section>
+      )}
+      {bulb.bulb_code === "LG001" && !config?.stage2_enabled && config?.stage2_console && (
+        <a className="button secondary" href={config.stage2_console} target="_blank" rel="noreferrer">Open existing gateway console</a>
+      )}
       <QueryState query={status}>
+        {bulb.bulb_code === "LG001" && config?.stage2_enabled && <h3 className="gateway-source-heading">Latest device report</h3>}
         {status.data?.unavailable && <p role="status">Firebase readings are temporarily unavailable.</p>}
         {status.data && (
           <div className="reading-summary">

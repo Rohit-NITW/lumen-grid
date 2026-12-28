@@ -1,0 +1,63 @@
+--- a/backend/src/app.js
++++ b/backend/src/app.js
+@@ -16,6 +16,13 @@
+ import { monitoringRouter } from "./routes/monitoring.js";
+ import { ingest } from "./services/ingestion.js";
+ requireSecrets();
++const consoleOrigin = process.env.STAGE2_CONSOLE_ORIGIN;
++if (consoleOrigin) {
++  const url = new URL(consoleOrigin);
++  if (url.protocol !== "https:" || url.origin !== consoleOrigin || consoleOrigin.includes("*")) {
++    throw new Error("STAGE2_CONSOLE_ORIGIN requires an HTTPS origin without a trailing slash.");
++  }
++}
+ export const app = express();
+ app.disable("x-powered-by");
+ if (process.env.TRUST_PROXY === "1") app.set("trust proxy", 1);
+@@ -28,6 +35,7 @@
+         styleSrc: ["'self'", "'unsafe-inline'"],
+         imgSrc: ["'self'", "data:"],
+         connectSrc: ["'self'"],
++        frameSrc: consoleOrigin ? ["'self'", consoleOrigin] : ["'self'"],
+         fontSrc: ["'self'"],
+         objectSrc: ["'none'"],
+         upgradeInsecureRequests: config.production ? [] : null,
+@@ -46,6 +54,7 @@
+     demo: config.demo,
+     timezone: "Asia/Kolkata",
+     currency: "INR",
++    stage2_console: config.demo ? null : consoleOrigin || null,
+     refresh_seconds: 30,
+   }),
+ );
+--- a/frontend/src/pages/Explore.jsx
++++ b/frontend/src/pages/Explore.jsx
+@@ -219,6 +219,7 @@
+   );
+ }
+ function BulbDetail({ bulb, onClose }) {
++  const [consoleOpen, setConsoleOpen] = useState(false);
+   const { range, config } = useApp();
+   const [page, setPage] = useState(1);
+   const energy = useQuery(`/bulbs/${bulb.id}/energy`, {
+@@ -233,6 +234,20 @@
+         {bulb.bulb_name} · {bulb.wattage}W ·{" "}
+         {config?.demo ? bulb.controller_id : "Firebase device " + bulb.bulb_code}
+       </p>
++      {bulb.bulb_code === "LG001" && config?.stage2_console && (
++        <section aria-label="Single-channel gateway">
++          <Button variant="secondary" onClick={() => setConsoleOpen(open => !open)}>
++            {consoleOpen ? "Close gateway console" : "Open relay control and CT calibration"}
++          </Button>
++          {consoleOpen && <>
++            <p className="helper">Sign in using the assigned Firebase operator account.
++              {" "}<a href={config.stage2_console} target="_blank" rel="noreferrer">Open in a separate tab</a>
++            </p>
++            <iframe title="LG001 relay control and CT calibration" src={config.stage2_console}
++              referrerPolicy="no-referrer" style={{ width: "100%", height: "65vh", border: 0 }} />
++          </>}
++        </section>
++      )}
+       <QueryState query={status}>
+         {status.data?.unavailable && <p role="status">Firebase readings are temporarily unavailable.</p>}
+         {status.data && (

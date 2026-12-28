@@ -57,6 +57,7 @@ export default function Auth({
   pending = false,
 }) {
   const { user, setUser, config } = useApp();
+  const localReview = config?.stage2_local_review === true && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
   const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState(false),
     [busy, setBusy] = useState(false),
@@ -124,7 +125,7 @@ export default function Auth({
             </span>
             <span>
               <Check size={16} />
-              Measured energy data
+              Energy and cost analytics
             </span>
           </div>
         </div>
@@ -326,12 +327,12 @@ export default function Auth({
                   {register || admin ? "Sign in" : "Request access"}
                 </Link>
               </p>
-              {!register && config?.demo && (
+              {!register && (config?.demo || localReview) && (
                 <div className="demo-login">
-                  <span>EXPLORE THE DEMO</span>
+                  <span>{localReview ? "LOCAL GATEWAY SIMULATION" : "EXPLORE THE DEMO"}</span>
                   <p>
                     Try the {admin ? "moderator" : "monitoring"} experience
-                    with sample data.
+                    with {localReview ? "a simulated LG001 gateway." : "sample data."}
                   </p>
                   <Button
                     variant="secondary"
@@ -343,7 +344,7 @@ export default function Auth({
                         email: admin
                           ? "moderator@candela.example"
                           : "admin@candela.example",
-                        password: admin ? "DemoAdmin!2026" : "DemoUser!2026",
+                        password: localReview ? "CandelaReview!2026" : admin ? "DemoAdmin!2026" : "DemoUser!2026",
                       });
                       setError("");
                     }}

@@ -7,3 +7,11 @@ node_modules
 frontend/dist
 *.zip
 *.log
+**/node_modules
+**/.data
+**/.env
+**/.env.*
+**/*.sqlite*
+**/.firebase
+**/*service-account*.json
+**/*firebase-admin*.json

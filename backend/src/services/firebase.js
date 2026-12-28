@@ -41,6 +41,24 @@ export function normalizeReading(record, deviceId, key = "") {
 
 export function firebaseReader() {
   const url = new URL(process.env.FIREBASE_DATABASE_URL);
+  if (process.env.STAGE2_LOCAL_REVIEW === "true" && process.env.NODE_ENV !== "production") {
+    const host = process.env.FIREBASE_DATABASE_EMULATOR_HOST;
+    const project = process.env.GCLOUD_PROJECT;
+    if (!/^127\.0\.0\.1:\d+$/.test(host || "") || !/^demo-[a-z0-9-]+$/.test(project || "") ||
+        url.protocol !== "http:" || url.host !== host || url.searchParams.get("ns") !== project) {
+      throw new Error("The local review reader requires the matching loopback emulator and demo namespace.");
+    }
+    return async (code, query) => {
+      if (/[.#$\[\]/\x00-\x1f\x7f]/.test(code)) return null;
+      const endpoint = new URL(`/devices/${encodeURIComponent(code)}/readings.json`, url);
+      endpoint.searchParams.set("ns", project);
+      for (const [name, value] of Object.entries(query)) endpoint.searchParams.set(name, JSON.stringify(value));
+      const response = await fetch(endpoint, { headers: { Authorization: "Bearer owner" },
+        signal: AbortSignal.timeout(8000), redirect: "error" });
+      if (!response.ok) throw new Error(`Emulator read failed (HTTP ${response.status})`);
+      return response.json();
+    };
+  }
   if (
     url.protocol !== "https:" ||
     !/\.(firebaseio\.com|firebasedatabase\.app)$/.test(url.hostname)

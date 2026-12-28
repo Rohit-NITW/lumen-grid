@@ -1,0 +1,7 @@
+{
+  "name": "lumengrid-console-check",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node console.mjs", "test:portal": "node portal.mjs" },
+  "devDependencies": { "playwright-core": "1.65.1" }
+}

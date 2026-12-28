@@ -1,0 +1,1337 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>LumenGrid Stage 1 source files</title><style>
+body{font:16px/1.5 system-ui,sans-serif;max-width:68rem;margin:2rem auto;padding:0 1rem;color:#193a33;background:#fafbf9}h1,h2{letter-spacing:-.03em}details{border:1px solid #cad9d0;background:white;padding:.6rem .9rem;margin:.45rem 0;border-radius:.5rem}summary,button{cursor:pointer}summary{overflow-wrap:anywhere;font-weight:600}button{margin:.8rem 0;padding:.5rem .8rem;background:#215d4c;color:white;border:0;border-radius:4px}pre{background:#f2f5f3;padding:1rem;overflow:auto;font:13px/1.5 ui-monospace,monospace}</style></head><body><h1>LumenGrid Stage 1 source files</h1><p>Open a filename to read or copy the entire file. Save it under the path shown. Enter device credentials on your own computer.</p><h2>Arduino firmware</h2>
+<details><summary>LumenGrid_Relay_Stage1/LumenGrid_Relay_Stage1.ino</summary><button type="button">Copy complete file</button><pre>#include &lt;Arduino.h&gt;
+#include &quot;Gateway.h&quot;
+void setup() { gatewayBegin(); }
+void loop() { delay(50); } // The gateway task owns the modem and the relay.
+</pre></details>
+<details><summary>LumenGrid_Relay_Stage1/Cellular.cpp</summary><button type="button">Copy complete file</button><pre>#include &quot;Cellular.h&quot;
+#include &quot;Config.h&quot;
+#include &quot;TrustRoots.h&quot;
+#include &lt;esp_timer.h&gt;
+#include &lt;mbedtls/ssl.h&gt;
+#include &lt;mbedtls/entropy.h&gt;
+#include &lt;mbedtls/ctr_drbg.h&gt;
+#include &lt;mbedtls/x509_crt.h&gt;
+#include &lt;sys/time.h&gt;
+#include &lt;time.h&gt;
+#include &lt;cstdlib&gt;
+#include &lt;cstring&gt;
+#include &lt;cctype&gt;
+
+namespace {
+HardwareSerial modem(2);
+mbedtls_ssl_context ssl;
+mbedtls_ssl_config conf;
+mbedtls_x509_crt ca;
+mbedtls_entropy_context entropy;
+mbedtls_ctr_drbg_context rng;
+bool contexts = false, session = false, peerClosed = false;
+const char *host = &quot;&quot;;
+int64_t deadline = 0;
+int64_t ms() { return esp_timer_get_time() / 1000; }
+int64_t until(int duration) { const int64_t t = ms() + duration; return deadline &amp;&amp; deadline &lt; t ? deadline : t; }
+void sendAT(const String &amp;s) { modem.println(s); }
+bool errorLine(const String &amp;s) { return s == &quot;ERROR&quot; || s.startsWith(&quot;+CME ERROR&quot;); }
+String lineUntil(int64_t end) {
+  String line;
+  while (ms() &lt; end) {
+    if (!modem.available()) { delay(1); continue; }
+    int c = modem.read();
+    if (c == &#x27;\n&#x27;) {
+      line.trim();
+      if (line.length()) {
+        if (line.startsWith(&quot;+IPCLOSE: 0,&quot;)) peerClosed = true;
+        return line;
+      }
+    } else if (c != &#x27;\r&#x27; &amp;&amp; c &gt;= 0 &amp;&amp; line.length() &lt; 512) line += (char)c;
+  }
+  return &quot;&quot;;
+}
+bool waitLine(const char *wanted, int64_t end) {
+  while (ms() &lt; end) {
+    String line = lineUntil(end);
+    if (line == wanted) return true;
+    if (errorLine(line)) return false;
+  }
+  return false;
+}
+bool at(const String &amp;command, int timeout = 4000) {
+  sendAT(command);
+  return waitLine(&quot;OK&quot;, until(timeout));
+}
+String query(const char *command, const char *prefix, int timeout = 6000) {
+  sendAT(command);
+  String answer;
+  int64_t end = until(timeout);
+  while (ms() &lt; end) {
+    String s = lineUntil(end);
+    if (s == &quot;OK&quot;) return answer;
+    if (errorLine(s)) break;
+    if (s.startsWith(prefix)) answer = s;
+  }
+  return &quot;&quot;;
+}
+int socketState() {
+  sendAT(&quot;AT+CIPOPEN?&quot;);
+  int state = -1;
+  const auto end = until(5500);
+  while (ms() &lt; end) {
+    String s = lineUntil(end);
+    if (s == &quot;+CIPOPEN: 0&quot;) state = 0;
+    else if (s.startsWith(&quot;+CIPOPEN: 0,&quot;)) state = 1;
+    if (s == &quot;OK&quot;) return state;
+    if (errorLine(s)) break;
+  }
+  return -1;
+}
+bool cleanSocket() {
+  int state = socketState();
+  if (state == 0) return true;
+  if (state &lt; 0) return false;
+  sendAT(&quot;AT+CIPCLOSE=0&quot;);
+  auto end = until(10000);
+  bool status = false, final = false;
+  while (ms() &lt; end &amp;&amp; !(status &amp;&amp; final)) {
+    String s = lineUntil(end);
+    if (s.startsWith(&quot;+CIPCLOSE: 0,&quot;) || s.startsWith(&quot;+IPCLOSE: 0,&quot;)) status = true;
+    if (s == &quot;OK&quot; || errorLine(s)) final = true;
+  }
+  return socketState() == 0;
+}
+int tx(void *, const unsigned char *buf, size_t count) {
+  size_t len = count &gt; 1024 ? 1024 : count;
+  if (ms() &gt;= deadline) return MBEDTLS_ERR_SSL_TIMEOUT;
+  sendAT(&quot;AT+CIPSEND=0,&quot; + String((unsigned)len));
+  const auto promptEnd = until(7000);
+  bool prompt = false;
+  while (ms() &lt; promptEnd) {
+    if (!modem.available()) { delay(1); continue; }
+    if (modem.read() == &#x27;&gt;&#x27;) { prompt = true; break; }
+  }
+  if (!prompt || modem.write(buf, len) != len) return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+  modem.flush();
+  const auto end = until(12000);
+  while (ms() &lt; end) {
+    String s = lineUntil(end);
+    int id = -1, a = -1, b = -1;
+    int fields = sscanf(s.c_str(), &quot;+CIPSEND: %d,%d,%d&quot;, &amp;id, &amp;a, &amp;b);
+    if (fields &gt;= 2 &amp;&amp; id == 0)
+      return a == (int)len &amp;&amp; (fields == 2 || b == (int)len) ? (int)len : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    if (errorLine(s)) break;
+  }
+  return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+}
+int rx(void *, unsigned char *buf, size_t count) {
+  int len = (int)(count &gt; 1024 ? 1024 : count);
+  while (ms() &lt; deadline) {
+    sendAT(&quot;AT+CIPRXGET=2,0,&quot; + String(len));
+    int n = -1;
+    bool noData = false;
+    const auto end = until(4500);
+    while (ms() &lt; end) {
+      String s = lineUntil(end);
+      int mode, link, read, left;
+      if (sscanf(s.c_str(), &quot;+CIPRXGET: %d,%d,%d,%d&quot;, &amp;mode, &amp;link, &amp;read, &amp;left) == 4 &amp;&amp; mode == 2 &amp;&amp; link == 0) { n = read; break; }
+      if (s.indexOf(&quot;No data&quot;) &gt;= 0) noData = true;
+      if (errorLine(s)) { if (noData) break; return MBEDTLS_ERR_SSL_INTERNAL_ERROR; }
+    }
+    if (n &lt; 0 &amp;&amp; noData) { if (peerClosed) return 0; delay(75); continue; }
+    if (n &lt; 0 || n &gt; len) return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    int got = 0;
+    const auto dataEnd = until(6000);
+    while (got &lt; n &amp;&amp; ms() &lt; dataEnd) {
+      if (modem.available()) buf[got++] = (unsigned char)modem.read(); else delay(1);
+    }
+    if (got != n || !waitLine(&quot;OK&quot;, until(3500))) return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    if (n) return n;
+    if (peerClosed) return 0;
+    delay(75);
+  }
+  return MBEDTLS_ERR_SSL_TIMEOUT;
+}
+
+struct Reader {
+  unsigned char buf[1024];
+  int pos = 0, size = 0;
+  int byte() {
+    if (ms() &gt;= deadline) return -1;
+    if (pos == size) {
+      size = mbedtls_ssl_read(&amp;ssl, buf, sizeof(buf)); pos = 0;
+      if (size &lt;= 0) return -1;
+    }
+    return buf[pos++];
+  }
+  bool line(String &amp;s) {
+    s = &quot;&quot;;
+    while (s.length() &lt; 4096) {
+      int c = byte(); if (c &lt; 0) return false;
+      if (c == &#x27;\n&#x27;) { if (s.endsWith(&quot;\r&quot;)) s.remove(s.length()-1); return true; }
+      if (!s.concat((char)c)) return false;
+    }
+    return false;
+  }
+  bool take(String &amp;body, size_t count) {
+    if (count &gt; 12288 - body.length()) return false;
+    while (count--) { int c = byte(); if (c &lt; 0 || !body.concat((char)c)) return false; }
+    return true;
+  }
+};
+int readHttp(String &amp;body) {
+  Reader rd;
+  String s;
+  int status = 0;
+  if (!rd.line(s) || sscanf(s.c_str(), &quot;HTTP/%*s %d&quot;, &amp;status) != 1) return -1;
+  long length = -1;
+  bool chunked = false, closes = false;
+  for (int i = 0; ; i++) {
+    if (i &gt;= 64 || !rd.line(s)) return -1;
+    if (!s.length()) break;
+    s.toLowerCase();
+    if (s.startsWith(&quot;content-length:&quot;)) {
+      String value = s.substring(15); value.trim(); char *end = nullptr;
+      length = strtol(value.c_str(), &amp;end, 10);
+      if (!value.length() || *end || length &lt; 0 || length &gt; 12288) return -1;
+    }
+    if (s.startsWith(&quot;transfer-encoding:&quot;) &amp;&amp; s.indexOf(&quot;chunked&quot;) &gt;= 0) chunked = true;
+    if (s.startsWith(&quot;connection:&quot;) &amp;&amp; s.indexOf(&quot;close&quot;) &gt;= 0) closes = true;
+  }
+  if (status != 204 &amp;&amp; status != 304) {
+    if (chunked) {
+      while (true) {
+        if (!rd.line(s)) return -1;
+        char *end = nullptr; const unsigned long n = strtoul(s.c_str(), &amp;end, 16);
+        if (end == s.c_str() || (*end &amp;&amp; *end != &#x27;;&#x27;) || n &gt; 12288) return -1;
+        if (n == 0) {
+          for (int i = 0; ; i++) { if (i == 32 || !rd.line(s)) return -1; if (!s.length()) break; }
+          break;
+        }
+        if (!rd.take(body, n) || !rd.line(s) || s.length()) return -1;
+      }
+    } else if (length &lt; 0 || !rd.take(body, (size_t)length)) return -1;
+  }
+  if (closes) session = false;
+  return status;
+}
+}
+
+namespace cell {
+void begin() { modem.setRxBufferSize(8192); modem.begin(MODEM_BAUD, SERIAL_8N1, MODEM_RX, MODEM_TX); }
+bool network() {
+  deadline = ms() + 90000;
+  Serial.println(&quot;[MODEM] Checking UART, SIM and registration&quot;);
+  if (!at(&quot;AT&quot;) || !at(&quot;ATE0&quot;)) { Serial.println(&quot;[MODEM] No AT response&quot;); return false; }
+  if (query(&quot;AT+CFUN?&quot;, &quot;+CFUN:&quot;) != &quot;+CFUN: 1&quot; &amp;&amp; !at(&quot;AT+CFUN=1&quot;, 15000)) return false;
+  if (query(&quot;AT+CPIN?&quot;, &quot;+CPIN:&quot;) != &quot;+CPIN: READY&quot;) { Serial.println(&quot;[MODEM] SIM not ready&quot;); return false; }
+  Serial.println(&quot;[MODEM] SIM ready&quot;);
+  String reg = query(&quot;AT+CEREG?&quot;, &quot;+CEREG:&quot;);
+  int mode, state;
+  if (sscanf(reg.c_str(), &quot;+CEREG: %d,%d&quot;, &amp;mode, &amp;state) != 2 || (state != 1 &amp;&amp; state != 5)) { Serial.println(&quot;[NETWORK] Waiting for registration&quot;); return false; }
+  Serial.println(&quot;[NETWORK] Registered&quot;);
+  if (!at(String(&quot;AT+CGDCONT=1,\&quot;IP\&quot;,\&quot;&quot;) + APN + &quot;\&quot;&quot;) || !at(&quot;AT+CGATT=1&quot;, 20000)) return false;
+  String opened = query(&quot;AT+NETOPEN?&quot;, &quot;+NETOPEN:&quot;);
+  if (opened != &quot;+NETOPEN: 1&quot;) {
+    if (opened != &quot;+NETOPEN: 0&quot;) return false;
+    sendAT(&quot;AT+NETOPEN&quot;);
+    if (!waitLine(&quot;+NETOPEN: 0&quot;, until(40000))) return false;
+  }
+  if (!at(&quot;AT+CIPRXGET=1&quot;)) return false;
+  Serial.println(&quot;[NETWORK] Packet data session open&quot;);
+  return true;
+}
+void resetPacketSession() {
+  deadline = ms() + 22000;
+  disconnect();
+  String opened = query(&quot;AT+NETOPEN?&quot;, &quot;+NETOPEN:&quot;);
+  if (opened == &quot;+NETOPEN: 1&quot;) {
+    sendAT(&quot;AT+NETCLOSE&quot;);
+    waitLine(&quot;+NETCLOSE: 0&quot;, until(15000));
+  }
+}
+bool syncClock() {
+  deadline = ms() + 65000;
+  if (!at(&quot;AT+CNTP=\&quot;time.google.com\&quot;,0&quot;)) return false;
+  sendAT(&quot;AT+CNTP&quot;);
+  if (!waitLine(&quot;+CNTP: 0&quot;, until(50000))) return false;
+  String s = query(&quot;AT+CCLK?&quot;, &quot;+CCLK:&quot;);
+  int y,m,d,h,mi,se,z; char sign;
+  if (sscanf(s.c_str(), &quot;+CCLK: \&quot;%d/%d/%d,%d:%d:%d%c%d&quot;, &amp;y,&amp;m,&amp;d,&amp;h,&amp;mi,&amp;se,&amp;sign,&amp;z) != 8 ||
+      y &lt; 24 || y &gt; 94 || m &lt; 1 || m &gt; 12 || d &lt; 1 || d &gt; 31 || h &gt; 23 || mi &gt; 59 || se &gt; 60 ||
+      (sign != &#x27;+&#x27; &amp;&amp; sign != &#x27;-&#x27;) || z &lt; 0 || z &gt; 56) return false;
+  setenv(&quot;TZ&quot;, &quot;UTC0&quot;, 1); tzset(); struct tm t{};
+  t.tm_year = y + 100; t.tm_mon = m-1; t.tm_mday=d; t.tm_hour=h; t.tm_min=mi; t.tm_sec=se;
+  timeval tv{}; tv.tv_sec = mktime(&amp;t) - (sign == &#x27;-&#x27; ? -1 : 1) * z * 900;
+  return settimeofday(&amp;tv, nullptr) == 0;
+}
+bool connected() { return session; }
+void disconnect() {
+  session = false;
+  if (!contexts) return;
+  mbedtls_ssl_free(&amp;ssl); mbedtls_ssl_config_free(&amp;conf); mbedtls_x509_crt_free(&amp;ca);
+  mbedtls_ctr_drbg_free(&amp;rng); mbedtls_entropy_free(&amp;entropy); contexts = false;
+  // Next connection confirms and cleans socket 0 before reuse.
+}
+bool connectTLS(const char *hostname) {
+  disconnect(); deadline = ms() + 85000;
+  if (!cleanSocket()) { Serial.println(&quot;[NETWORK] Socket 0 cleanup failed&quot;); return false; }
+  host = hostname; peerClosed = false;
+  sendAT(String(&quot;AT+CIPOPEN=0,\&quot;TCP\&quot;,\&quot;&quot;) + host + &quot;\&quot;,443&quot;);
+  if (!waitLine(&quot;+CIPOPEN: 0,0&quot;, until(30000))) { Serial.println(&quot;[NETWORK] DNS/TCP open failed&quot;); return false; }
+  mbedtls_ssl_init(&amp;ssl); mbedtls_ssl_config_init(&amp;conf); mbedtls_x509_crt_init(&amp;ca);
+  mbedtls_entropy_init(&amp;entropy); mbedtls_ctr_drbg_init(&amp;rng); contexts = true;
+  const unsigned char app[] = &quot;LumenGrid&quot;;
+  int r = mbedtls_ctr_drbg_seed(&amp;rng, mbedtls_entropy_func, &amp;entropy, app, sizeof(app)-1);
+  if (!r) r = mbedtls_x509_crt_parse(&amp;ca, (const unsigned char*)TRUST_ROOTS, sizeof(TRUST_ROOTS));
+  if (!r) r = mbedtls_ssl_config_defaults(&amp;conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
+  if (!r) {
+    mbedtls_ssl_conf_authmode(&amp;conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_ca_chain(&amp;conf, &amp;ca, nullptr);
+    mbedtls_ssl_conf_rng(&amp;conf, mbedtls_ctr_drbg_random, &amp;rng);
+    r = mbedtls_ssl_setup(&amp;ssl, &amp;conf);
+  }
+  if (!r) r = mbedtls_ssl_set_hostname(&amp;ssl, host);
+  if (!r) { mbedtls_ssl_set_bio(&amp;ssl, nullptr, tx, rx, nullptr); r = mbedtls_ssl_handshake(&amp;ssl); }
+  if (r || mbedtls_ssl_get_verify_result(&amp;ssl) != 0) {
+    Serial.printf(&quot;[TLS] Handshake failed (%d), certificate flags %lu\n&quot;, r, (unsigned long)mbedtls_ssl_get_verify_result(&amp;ssl));
+    disconnect(); return false;
+  }
+  session = true; Serial.printf(&quot;[TLS] Certificate verified for %s\n&quot;, host); return true;
+}
+int request(const char *method, const String &amp;target, const String &amp;payload, String &amp;body) {
+  body = &quot;&quot;; if (!session) return -1;
+  deadline = ms() + 24000;
+  String headers = String(method) + &quot; &quot; + target + &quot; HTTP/1.1\r\nHost: &quot; + host +
+    &quot;\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: keep-alive\r\n&quot;;
+  if (payload.length()) headers += &quot;Content-Type: application/json\r\nContent-Length: &quot; + String(payload.length()) + &quot;\r\n&quot;;
+  headers += &quot;\r\n&quot;;
+  const String *parts[] = {&amp;headers,&amp;payload};
+  for (const String *part : parts) {
+    size_t off = 0;
+    while (off &lt; part-&gt;length() &amp;&amp; ms() &lt; deadline) {
+      int n = mbedtls_ssl_write(&amp;ssl,(const unsigned char*)part-&gt;c_str()+off,part-&gt;length()-off);
+      if (n &lt;= 0) { session = false; return -1; } off += n;
+    }
+    if (off != part-&gt;length()) { session = false; return -1; }
+  }
+  int status = readHttp(body);
+  if (status &lt; 0 || peerClosed) session = false;
+  return status;
+}
+}
+</pre></details>
+<details><summary>LumenGrid_Relay_Stage1/Cellular.h</summary><button type="button">Copy complete file</button><pre>#pragma once
+#include &lt;Arduino.h&gt;
+namespace cell {
+void begin();
+bool network();
+void resetPacketSession();
+bool syncClock();
+bool connectTLS(const char *hostname);
+void disconnect();
+// A negative return is a transport/framing failure. A positive return is the HTTP status.
+int request(const char *method, const String &amp;target, const String &amp;payload, String &amp;body);
+bool connected();
+}
+</pre></details>
+<details><summary>LumenGrid_Relay_Stage1/Config.h</summary><button type="button">Copy complete file</button><pre>#pragma once
+#include &lt;stdint.h&gt;
+#ifdef ARDUINO_ARCH_ESP32
+#include &lt;sdkconfig.h&gt;
+#if !defined(CONFIG_IDF_TARGET_ESP32)
+#error &quot;Select ESP32 Dev Module for this classic ESP32-WROOM-32 gateway.&quot;
+#endif
+#endif
+
+#define RELAY_TEST_MODE true
+constexpr int RELAY_PIN = -1;        // Keep -1 until the board net is traced.
+constexpr int RELAY_ACTIVE_LOW = -1; // Unknown=-1, active HIGH=0, active LOW=1.
+
+constexpr char DEVICE_ID[] = &quot;LG001&quot;;
+constexpr char DB_HOST[] = &quot;lumengrid-562ca-default-rtdb.asia-southeast1.firebasedatabase.app&quot;;
+constexpr char EMAIL[] = &quot;&quot;;        // LG001 device account, entered locally.
+constexpr char PASSWORD[] = &quot;&quot;;
+constexpr char EXPECTED_UID[] = &quot;&quot;; // Compare Authentication UID and gatewayRegistry/LG001/writerUid.
+constexpr char API_KEY[] = &quot;&quot;;
+constexpr char APN[] = &quot;airtelgprs.com&quot;;
+
+constexpr int MODEM_RX = 16; // ESP32 RX, connected to modem TX.
+constexpr int MODEM_TX = 17; // ESP32 TX, connected to modem RX.
+constexpr uint32_t MODEM_BAUD = 115200;
+constexpr uint32_t COMMAND_POLL_INTERVAL = 1800; // milliseconds, start to start
+constexpr uint32_t HEARTBEAT_INTERVAL = 15000;
+constexpr uint32_t COMMAND_TIMEOUT = 20000;
+
+static_assert(COMMAND_POLL_INTERVAL &gt;= 500 &amp;&amp; COMMAND_POLL_INTERVAL &lt;= 10000, &quot;Poll range: 500..10000 ms&quot;);
+static_assert(HEARTBEAT_INTERVAL &gt;= 5000 &amp;&amp; HEARTBEAT_INTERVAL &lt;= 60000, &quot;Heartbeat range: 5000..60000 ms&quot;);
+static_assert(COMMAND_TIMEOUT &gt;= 8000 &amp;&amp; COMMAND_TIMEOUT &lt;= 60000 &amp;&amp; COMMAND_TIMEOUT &gt; COMMAND_POLL_INTERVAL, &quot;Check command TTL and polling interval&quot;);
+static_assert(RELAY_TEST_MODE || (RELAY_ACTIVE_LOW == 0 || RELAY_ACTIVE_LOW == 1), &quot;LIVE requires verified trigger polarity&quot;);
+static_assert(RELAY_TEST_MODE || ((RELAY_PIN &gt;= 0 &amp;&amp; RELAY_PIN &lt;= 19) || (RELAY_PIN &gt;= 21 &amp;&amp; RELAY_PIN &lt;= 23) || (RELAY_PIN &gt;= 25 &amp;&amp; RELAY_PIN &lt;= 27) || RELAY_PIN == 33), &quot;LIVE needs a valid WROOM-32 output. GPIO32 is reserved for CT.&quot;);
+static_assert(RELAY_TEST_MODE || (RELAY_PIN != MODEM_RX &amp;&amp; RELAY_PIN != MODEM_TX &amp;&amp; RELAY_PIN != 1 &amp;&amp; RELAY_PIN != 3 &amp;&amp; !(RELAY_PIN &gt;= 6 &amp;&amp; RELAY_PIN &lt;= 11)), &quot;Relay pin conflicts with modem, programming UART or flash&quot;);
+</pre></details>
+<details><summary>LumenGrid_Relay_Stage1/Gateway.cpp</summary><button type="button">Copy complete file</button><pre>#include &quot;Gateway.h&quot;
+#include &quot;Cellular.h&quot;
+#include &quot;RelayControl.h&quot;
+#include &quot;Watchdog.h&quot;
+#include &lt;Preferences.h&gt;
+#include &lt;cJSON.h&gt;
+#include &lt;esp_timer.h&gt;
+#include &lt;esp_system.h&gt;
+#include &lt;cmath&gt;
+#include &lt;cstring&gt;
+#include &lt;cstdlib&gt;
+#include &lt;cctype&gt;
+
+namespace {
+int64_t nowMs() { return esp_timer_get_time()/1000; }
+struct Json {
+  cJSON *p;
+  explicit Json(const String &amp;s) : p(cJSON_ParseWithOpts(s.c_str(), nullptr, 1)) {}
+  ~Json() { cJSON_Delete(p); }
+  Json(const Json&amp;) = delete;
+  const cJSON *item(const char *key) const { return cJSON_GetObjectItemCaseSensitive(p, key); }
+  const char *str(const char *key) const {
+    const cJSON *v = item(key);
+    return cJSON_IsString(v) &amp;&amp; v-&gt;valuestring ? v-&gt;valuestring : &quot;&quot;;
+  }
+  int64_t integer(const char *key) const {
+    const cJSON *v = item(key);
+    if (!cJSON_IsNumber(v) || !std::isfinite(v-&gt;valuedouble) || v-&gt;valuedouble &lt; 0 ||
+        v-&gt;valuedouble &gt; 9007199254740991.0 || std::floor(v-&gt;valuedouble) != v-&gt;valuedouble) return -1;
+    return (int64_t)v-&gt;valuedouble;
+  }
+};
+String quote(const char *s) {
+  String out = &quot;\&quot;&quot;;
+  for (; *s; s++) {
+    unsigned char c = (unsigned char)*s;
+    if (c==&#x27;&quot;&#x27; || c==&#x27;\\&#x27;) { out += &#x27;\\&#x27;; out += (char)c; }
+    else if (c &lt; 32) { char b[7]; snprintf(b,sizeof(b),&quot;\\u%04x&quot;,c); out += b; }
+    else out += (char)c;
+  }
+  return out + &#x27;&quot;&#x27;;
+}
+bool equal(const char *a,const char *b) { return strcmp(a,b)==0; }
+bool stateOK(const char *s) { return equal(s,&quot;ON&quot;) || equal(s,&quot;OFF&quot;); }
+bool keyOK(const char *s) {
+  if (strlen(s)!=20) return false;
+  for (; *s; s++) if (!isalnum((unsigned char)*s) &amp;&amp; *s!=&#x27;-&#x27; &amp;&amp; *s!=&#x27;_&#x27;) return false;
+  return true;
+}
+bool sessionOK(const char *s) {
+  if (strlen(s)!=26) return false;
+  for (int i=0;i&lt;26;i++) {
+    if (i==8 || i==17) { if (s[i]!=&#x27;-&#x27;) return false; }
+    else if (!isdigit((unsigned char)s[i]) &amp;&amp; !(s[i]&gt;=&#x27;a&#x27; &amp;&amp; s[i]&lt;=&#x27;f&#x27;)) return false;
+  }
+  return true;
+}
+template&lt;size_t N&gt; void copyTo(char (&amp;dst)[N],const char *src) { snprintf(dst,N,&quot;%s&quot;,src); }
+Preferences journal;
+constexpr uint32_t recordMagic = 0x524c5931;
+struct Receipt {
+  uint32_t magic, sequence;
+  int64_t processedAt;
+  char id[21], session[27], mode[5], state[4], output[9], result[16];
+};
+Receipt pending{};
+bool pendingSaved = false;
+uint32_t bootNumber=0, bootSalt=0, linkNumber=0, highSequence=0;
+char sessionId[27] = {};
+String token, lastKey;
+bool transportFault = false;
+int64_t tokenUntil=0, lastSignIn=-100000, clockSyncAt=-100000000, sampleSent=0, serverSample=0, firstSeen=0, nextHeartbeat=0, nextPoll=0;
+const char *stamp = &quot;{\&quot;.sv\&quot;:\&quot;timestamp\&quot;}&quot;;
+constexpr const char *base = &quot;/relayStage1/LG001/RLY1/&quot;;
+bool validReceipt(const Receipt &amp;r) {
+  if (r.magic!=recordMagic || r.sequence==0 || r.processedAt&lt;=0 ||
+      r.id[20] || r.session[26] || r.mode[4] || r.state[3] || r.output[8] || r.result[15]) return false;
+  return keyOK(r.id) &amp;&amp; sessionOK(r.session) &amp;&amp; stateOK(r.state) &amp;&amp;
+    (equal(r.mode,&quot;TEST&quot;) || equal(r.mode,&quot;LIVE&quot;)) &amp;&amp;
+    (stateOK(r.output) || equal(r.output,&quot;DISABLED&quot;) || equal(r.output,&quot;UNKNOWN&quot;)) &amp;&amp;
+    (equal(r.result,&quot;INTERRUPTED&quot;) || equal(r.result,&quot;APPLIED&quot;) || equal(r.result,&quot;TEST_RECEIVED&quot;) ||
+     equal(r.result,&quot;OUTPUT_ERROR&quot;) || equal(r.result,&quot;EXPIRED&quot;) || equal(r.result,&quot;INVALID&quot;) || equal(r.result,&quot;STORAGE_ERROR&quot;));
+}
+bool startJournal() {
+  if (!journal.begin(&quot;lg1relay1&quot;,false)) return false;
+  uint32_t previous=journal.getUInt(&quot;boots&quot;,0);
+  if (previous==UINT32_MAX || (journal.isKey(&quot;boots&quot;) &amp;&amp; previous==0)) return false;
+  bootNumber=previous+1;
+  if (journal.putUInt(&quot;boots&quot;,bootNumber)!=sizeof(bootNumber) || journal.getUInt(&quot;boots&quot;,0)!=bootNumber) return false;
+  bootSalt=esp_random();
+  if (journal.isKey(&quot;receipt&quot;)) {
+    if (journal.getBytesLength(&quot;receipt&quot;)!=sizeof(pending) || journal.getBytes(&quot;receipt&quot;,&amp;pending,sizeof(pending))!=sizeof(pending) || !validReceipt(pending)) return false;
+    pendingSaved=true;
+  }
+  return true;
+}
+bool saveReceipt() {
+  return journal.putBytes(&quot;receipt&quot;,&amp;pending,sizeof(pending))==sizeof(pending);
+}
+int db(const char *method,const String &amp;path,const String &amp;payload,String &amp;body,bool silent=false) {
+  wd::progress(wd::Database);
+  String target = String(base)+path+&quot;.json?auth=&quot;+token;
+  if (silent) target += &quot;&amp;print=silent&quot;;
+  int status = cell::request(method,target,payload,body);
+  if (status&lt;0) transportFault=true;
+  if (status!=200 &amp;&amp; status!=204) {
+    Serial.printf(&quot;[FIREBASE] %s %s failed, HTTP %d\n&quot;,method,path.c_str(),status);
+    if (status==401) { token=&quot;&quot;; tokenUntil=0; }
+    if (status==403) Serial.println(&quot;[FIREBASE] Check the assigned UID, enabled flag and rules&quot;);
+  }
+  return status;
+}
+bool signIn() {
+  if (token.length() &amp;&amp; nowMs()&lt;tokenUntil) return true;
+  if (nowMs()-lastSignIn&lt;30000) { Serial.println(&quot;[FIREBASE] Sign-in cooldown&quot;); return false; }
+  lastSignIn=nowMs();
+  wd::progress(wd::TLS);
+  if (!cell::connectTLS(&quot;identitytoolkit.googleapis.com&quot;)) { clockSyncAt=-100000000; transportFault=true; return false; }
+  wd::progress(wd::Authentication);
+  String body, payload=String(&quot;{\&quot;email\&quot;:&quot;)+quote(EMAIL)+&quot;,\&quot;password\&quot;:&quot;+quote(PASSWORD)+&quot;,\&quot;returnSecureToken\&quot;:true}&quot;;
+  int status=cell::request(&quot;POST&quot;,String(&quot;/v1/accounts:signInWithPassword?key=&quot;)+API_KEY,payload,body);
+  if (status&lt;0) transportFault=true;
+  if (status!=200) { Serial.printf(&quot;[FIREBASE] Sign-in failed, HTTP %d\n&quot;,status); return false; }
+  Json j(body);
+  if (!equal(j.str(&quot;localId&quot;),EXPECTED_UID)) { Serial.println(&quot;[FIREBASE] Device UID mismatch&quot;); return false; }
+  const char *duration=j.str(&quot;expiresIn&quot;); char *end=nullptr;
+  long sec=strtol(duration,&amp;end,10);
+  if (!*duration || *end || sec&lt;180 || sec&gt;86400 || !*j.str(&quot;idToken&quot;)) return false;
+  token=j.str(&quot;idToken&quot;); if (!token.length()) return false;
+  tokenUntil=lastSignIn+(sec-120)*1000LL;
+  Serial.println(&quot;[FIREBASE] Device authentication and UID check passed&quot;);
+  return true;
+}
+bool sessionStale() { return serverSample &amp;&amp; nowMs()-sampleSent &gt;= 3LL*HEARTBEAT_INTERVAL; }
+int64_t upperNow() {
+  int64_t elapsed=nowMs()-sampleSent;
+  // The server generated lastSeen between send and response. Allow a small oscillator margin.
+  return serverSample+elapsed+elapsed/1000+50;
+}
+bool heartbeat(bool first) {
+  if (!first &amp;&amp; sessionStale()) return false;
+  const int64_t sent=nowMs();
+  String payload=String(&quot;{\&quot;session\&quot;:&quot;)+quote(sessionId)+&quot;,\&quot;mode\&quot;:&quot;+quote(relay::mode())+
+    &quot;,\&quot;output\&quot;:&quot;+quote(relay::output())+&quot;,\&quot;heartbeatMs\&quot;:&quot;+String(HEARTBEAT_INTERVAL)+
+    &quot;,\&quot;commandTimeoutMs\&quot;:&quot;+String(COMMAND_TIMEOUT)+&quot;,\&quot;lastSeen\&quot;:&quot;+stamp+&quot;}&quot;;
+  String body;
+  if (db(&quot;PUT&quot;,&quot;health&quot;,payload,body)!=200) return false;
+  Json j(body);
+  int64_t t=j.integer(&quot;lastSeen&quot;);
+  if (t&lt;1700000000000LL || !equal(j.str(&quot;session&quot;),sessionId) || nowMs()-sent&gt;=HEARTBEAT_INTERVAL ||
+      (!first &amp;&amp; (sessionStale() || t&lt;serverSample))) { Serial.println(&quot;[TIME] Unusable heartbeat time; opening a fresh session&quot;); return false; }
+  sampleSent=sent; serverSample=t; if (first) firstSeen=t;
+  nextHeartbeat=sent+HEARTBEAT_INTERVAL;
+  return true;
+}
+bool openService() {
+  wd::progress(wd::Network);
+  if (!cell::network()) { transportFault=true; return false; }
+  if (nowMs()-clockSyncAt&gt;=12LL*60*60*1000) {
+    wd::progress(wd::Time);
+    if (!cell::syncClock()) { Serial.println(&quot;[TIME] Modem NTP/clock failed&quot;); return false; }
+    clockSyncAt=nowMs();
+  }
+  if (!signIn()) return false;
+  wd::progress(wd::TLS);
+  if (!cell::connectTLS(DB_HOST)) { transportFault=true; clockSyncAt=-100000000; return false; }
+  if (++linkNumber==0) { esp_restart(); return false; }
+  snprintf(sessionId,sizeof(sessionId),&quot;%08lx-%08lx-%08lx&quot;,(unsigned long)bootNumber,(unsigned long)bootSalt,(unsigned long)linkNumber);
+  lastKey=&quot;&quot;; highSequence=0; serverSample=0; nextPoll=0;
+  String probe;
+  if (db(&quot;GET&quot;,&quot;command/commandId&quot;,&quot;&quot;,probe)!=200 || !heartbeat(true)) return false;
+  Serial.printf(&quot;[FIREBASE] Command monitoring started; session %s\n&quot;,sessionId);
+  Serial.println(&quot;[SYSTEM] Waiting for website commands&quot;);
+  return true;
+}
+bool deliverReceipt() {
+  String path=String(&quot;acknowledgements/&quot;)+pending.mode+&quot;/&quot;+pending.id;
+  String payload=String(&quot;{\&quot;commandId\&quot;:&quot;)+quote(pending.id)+&quot;,\&quot;session\&quot;:&quot;+quote(pending.session)+
+    &quot;,\&quot;sequence\&quot;:&quot;+String(pending.sequence)+&quot;,\&quot;requestedState\&quot;:&quot;+quote(pending.state)+
+    &quot;,\&quot;appliedState\&quot;:&quot;+quote(pending.output)+&quot;,\&quot;mode\&quot;:&quot;+quote(pending.mode)+
+    &quot;,\&quot;result\&quot;:&quot;+quote(pending.result)+&quot;,\&quot;processedAt\&quot;:&quot;+String((long long)pending.processedAt)+
+    &quot;,\&quot;acknowledgedAt\&quot;:&quot;+stamp+&quot;}&quot;;
+  String body;
+  if (db(&quot;PUT&quot;,path,payload,body,true)!=204) return false;
+  if (pendingSaved &amp;&amp; !journal.remove(&quot;receipt&quot;)) { Serial.println(&quot;[NVS] Acknowledged, but receipt cleanup failed; retrying the same ID&quot;); return false; }
+  Serial.printf(&quot;[FIREBASE] Acknowledgement uploaded: %s %s %s\n&quot;,pending.id,pending.state,pending.result);
+  pending={}; pendingSaved=false; nextHeartbeat=0;
+  return true;
+}
+bool pollCommand() {
+  String body;
+  if (db(&quot;GET&quot;,&quot;command/commandId&quot;,&quot;&quot;,body)!=200) return false;
+  if (body==&quot;null&quot;) return true;
+  Json key(body);
+  if (!cJSON_IsString(key.p) || !keyOK(key.p-&gt;valuestring)) { Serial.println(&quot;[COMMAND] Invalid command ID JSON&quot;); return false; }
+  if (lastKey==key.p-&gt;valuestring) return true;
+  if (db(&quot;GET&quot;,&quot;command&quot;,&quot;&quot;,body)!=200) return false;
+  if (body==&quot;null&quot;) return true;
+  Json j(body);
+  if (!cJSON_IsObject(j.p)) { Serial.println(&quot;[COMMAND] Invalid command JSON&quot;); return false; }
+  const char *id=j.str(&quot;commandId&quot;), *state=j.str(&quot;state&quot;), *target=j.str(&quot;session&quot;);
+  if (!keyOK(id)) return false;
+  if (sessionStale()) return false;
+  if (!equal(j.str(&quot;deviceId&quot;),DEVICE_ID) || !equal(j.str(&quot;relay&quot;),&quot;RLY1&quot;) ||
+      !equal(j.str(&quot;mode&quot;),relay::mode()) || !equal(target,sessionId)) {
+    lastKey=id; Serial.println(&quot;[COMMAND] Ignored another target, mode or session&quot;); return true;
+  }
+  int64_t seq=j.integer(&quot;sequence&quot;), issued=j.integer(&quot;issuedAt&quot;), expires=j.integer(&quot;expiresAt&quot;);
+  if (seq&lt;=0 || seq&gt;2147483647LL || !stateOK(state)) { lastKey=id; Serial.println(&quot;[COMMAND] Invalid sequence or state&quot;); return true; }
+  if ((uint32_t)seq&lt;=highSequence) { lastKey=id; return true; }
+  Serial.printf(&quot;[COMMAND] %s %s RLY1 %s, ID %s\n&quot;,DEVICE_ID,relay::mode(),state,id);
+  wd::progress(wd::Relay);
+  highSequence=(uint32_t)seq; lastKey=id;
+  pending={}; pending.magic=recordMagic; pending.sequence=highSequence;
+  copyTo(pending.id,id); copyTo(pending.mode,relay::mode()); copyTo(pending.state,state); copyTo(pending.session,target);
+  copyTo(pending.output,&quot;UNKNOWN&quot;); copyTo(pending.result,&quot;INTERRUPTED&quot;);
+  pending.processedAt=serverSample+(nowMs()-sampleSent); // Approximate device-side processing time.
+  const bool valid=issued&gt;=firstSeen &amp;&amp; issued&lt;=upperNow() &amp;&amp; expires&gt;issued &amp;&amp; expires-issued&lt;=COMMAND_TIMEOUT;
+  // A reboot in the electrical action window leaves an honest UNKNOWN receipt, never a replay.
+  pendingSaved=saveReceipt();
+  const char *result=&quot;STORAGE_ERROR&quot;;
+  if (pendingSaved) {
+    if (!valid) result=&quot;INVALID&quot;;
+    else if (sessionStale() || upperNow()&gt;=expires) result=&quot;EXPIRED&quot;;
+    else result=relay::apply(state);
+  }
+  copyTo(pending.result,result); copyTo(pending.output,relay::output());
+  // Without an outcome commit, retain the durable INTERRUPTED record and report that
+  // same conservative result to the server, so a retry after reboot stays idempotent.
+  if (pendingSaved &amp;&amp; !saveReceipt()) { copyTo(pending.result,&quot;INTERRUPTED&quot;); copyTo(pending.output,&quot;UNKNOWN&quot;); }
+  if (equal(pending.result,&quot;TEST_RECEIVED&quot;)) Serial.println(&quot;[TEST MODE] Physical relay disabled&quot;);
+  Serial.printf(&quot;[COMMAND] %s; GPIO output %s\n&quot;,pending.result,pending.output);
+  return true;
+}
+void worker(void*) {
+  unsigned backoff=1000, transportFailures=0;
+  bool online=false;
+  for (;;) {
+    bool ok=true; transportFault=false;
+    if (!online) { ok=openService(); online=ok; }
+    else if (!cell::connected() || nowMs()&gt;=tokenUntil || sessionStale()) ok=false;
+    else if (pending.magic) { ok=deliverReceipt(); }
+    else if (nowMs()&gt;=nextHeartbeat) ok=heartbeat(false);
+    else if (nowMs()&gt;=nextPoll) {
+      nextPoll=nowMs()+COMMAND_POLL_INTERVAL; ok=pollCommand();
+      if (ok) { backoff=1000; transportFailures=0; }
+    } else { wd::progress(wd::Idle); delay(30); continue; }
+    wd::progress(wd::Idle);
+    if (!ok) {
+      online=false; cell::disconnect();
+      if (transportFault &amp;&amp; ++transportFailures&gt;=3) {
+        wd::progress(wd::Network);
+        Serial.println(&quot;[NETWORK] Reopening the cellular data session after transport failures&quot;);
+        cell::resetPacketSession(); transportFailures=0;
+        wd::progress(wd::Idle);
+      }
+      Serial.printf(&quot;[RETRY] Next attempt in %u ms\n&quot;,backoff);
+      delay(backoff); backoff=backoff&gt;=30000 ? 60000 : backoff*2;
+    }
+  }
+}
+}
+void gatewayBegin() {
+  bool relayReady=relay::begin(); // First application action, including watchdog reboot.
+  Serial.begin(115200);
+  Serial.printf(&quot;\nLUMENGRID - STAGE 1\nREMOTE RELAY CONTROL\nDevice ID: %s\nOperating Mode: %s\n&quot;,DEVICE_ID,relay::mode());
+  if (!relayReady) { Serial.println(&quot;[RELAY] Failed to set inactive output; control stopped&quot;); return; }
+  Serial.printf(&quot;[RELAY] Boot output %s\n&quot;,relay::output());
+  if (!equal(DEVICE_ID,&quot;LG001&quot;) || !*EMAIL || !*PASSWORD || !*EXPECTED_UID || !*API_KEY || !*DB_HOST) {
+    Serial.println(&quot;[CONFIG] Enter the LG001 settings in Config.h, verify and upload&quot;); return;
+  }
+  if (!startJournal()) { Serial.println(&quot;[NVS] Relay journal unavailable; control stopped&quot;); return; }
+  cell::begin();
+  if (!wd::begin()) { Serial.println(&quot;[WDT] Setup failed; control stopped&quot;); return; }
+  Serial.println(&quot;[WDT] Gateway supervision started&quot;);
+  if (xTaskCreate(worker,&quot;LG1 relay&quot;,16384,nullptr,1,nullptr)!=pdPASS) {
+    Serial.println(&quot;[ESP32] Gateway task allocation failed; restarting&quot;); delay(2000); esp_restart();
+  }
+}
+</pre></details>
+<details><summary>LumenGrid_Relay_Stage1/Gateway.h</summary><button type="button">Copy complete file</button><pre>#pragma once
+void gatewayBegin();
+</pre></details>
+<details><summary>LumenGrid_Relay_Stage1/RelayControl.h</summary><button type="button">Copy complete file</button><pre>#pragma once
+#include &quot;Config.h&quot;
+#include &lt;driver/gpio.h&gt;
+#include &lt;cstring&gt;
+
+namespace relay {
+constexpr const char *mode() { return RELAY_TEST_MODE ? &quot;TEST&quot; : &quot;LIVE&quot;; }
+inline int electricalLevel(bool on) { return int(on) ^ int(RELAY_ACTIVE_LOW == 1); }
+inline bool begin() {
+#if RELAY_TEST_MODE
+  return true;
+#else
+  const auto pin = static_cast&lt;gpio_num_t&gt;(RELAY_PIN);
+  // Preload the inactive output latch while the pad is still an input.
+  return gpio_set_level(pin, electricalLevel(false)) == ESP_OK &amp;&amp;
+         gpio_set_direction(pin, GPIO_MODE_INPUT_OUTPUT) == ESP_OK &amp;&amp;
+         gpio_get_level(pin) == electricalLevel(false);
+#endif
+}
+inline const char *output() {
+#if RELAY_TEST_MODE
+  return &quot;DISABLED&quot;;
+#else
+  return gpio_get_level(static_cast&lt;gpio_num_t&gt;(RELAY_PIN)) == electricalLevel(true) ? &quot;ON&quot; : &quot;OFF&quot;;
+#endif
+}
+inline const char *apply(const char *state) {
+#if RELAY_TEST_MODE
+  (void)state;
+  return &quot;TEST_RECEIVED&quot;;
+#else
+  const bool on = strcmp(state, &quot;ON&quot;) == 0;
+  if (strcmp(output(), state) != 0 &amp;&amp;
+      gpio_set_level(static_cast&lt;gpio_num_t&gt;(RELAY_PIN), electricalLevel(on)) != ESP_OK) return &quot;OUTPUT_ERROR&quot;;
+  return strcmp(output(), state) == 0 ? &quot;APPLIED&quot; : &quot;OUTPUT_ERROR&quot;;
+#endif
+}
+}
+</pre></details>
+<details><summary>LumenGrid_Relay_Stage1/TrustRoots.h</summary><button type="button">Copy complete file</button><pre>#pragma once
+// The same two public GTS trust anchors used by the supplied LG001 gateway.
+constexpr char TRUST_ROOTS[] = R&quot;PEM(-----BEGIN CERTIFICATE-----
+MIIFVzCCAz+gAwIBAgINAgPlk28xsBNJiGuiFzANBgkqhkiG9w0BAQwFADBHMQsw
+CQYDVQQGEwJVUzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2VzIExMQzEU
+MBIGA1UEAxMLR1RTIFJvb3QgUjEwHhcNMTYwNjIyMDAwMDAwWhcNMzYwNjIyMDAw
+MDAwWjBHMQswCQYDVQQGEwJVUzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZp
+Y2VzIExMQzEUMBIGA1UEAxMLR1RTIFJvb3QgUjEwggIiMA0GCSqGSIb3DQEBAQUA
+A4ICDwAwggIKAoICAQC2EQKLHuOhd5s73L+UPreVp0A8of2C+X0yBoJx9vaMf/vo
+27xqLpeXo4xL+Sv2sfnOhB2x+cWX3u+58qPpvBKJXqeqUqv4IyfLpLGcY9vXmX7w
+Cl7raKb0xlpHDU0QM+NOsROjyBhsS+z8CZDfnWQpJSMHobTSPS5g4M/SCYe7zUjw
+TcLCeoiKu7rPWRnWr4+wB7CeMfGCwcDfLqZtbBkOtdh+JhpFAz2weaSUKK0Pfybl
+qAj+lug8aJRT7oM6iCsVlgmy4HqMLnXWnOunVmSPlk9orj2XwoSPwLxAwAtcvfaH
+szVsrBhQf4TgTM2S0yDpM7xSma8ytSmzJSq0SPly4cpk9+aCEI3oncKKiPo4Zor8
+Y/kB+Xj9e1x3+naH+uzfsQ55lVe0vSbv1gHR6xYKu44LtcXFilWr06zqkUspzBmk
+MiVOKvFlRNACzqrOSbTqn3yDsEB750Orp2yjj32JgfpMpf/VjsPOS+C12LOORc92
+wO1AK/1TD7Cn1TsNsYqiA94xrcx36m97PtbfkSIS5r762DL8EGMUUXLeXdYWk70p
+aDPvOmbsB4om3xPXV2V4J95eSRQAogB/mqghtqmxlbCluQ0WEdrHbEg8QOB+DVrN
+VjzRlwW5y0vtOUucxD/SVRNuJLDWcfr0wbrM7Rv1/oFB2ACYPTrIrnqYNxgFlQID
+AQABo0IwQDAOBgNVHQ8BAf8EBAMCAYYwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4E
+FgQU5K8rJnEaK0gnhS9SZizv8IkTcT4wDQYJKoZIhvcNAQEMBQADggIBAJ+qQibb
+C5u+/x6Wki4+omVKapi6Ist9wTrYggoGxval3sBOh2Z5ofmmWJyq+bXmYOfg6LEe
+QkEzCzc9zolwFcq1JKjPa7XSQCGYzyI0zzvFIoTgxQ6KfF2I5DUkzps+GlQebtuy
+h6f88/qBVRRiClmpIgUxPoLW7ttXNLwzldMXG+gnoot7TiYaelpkttGsN/H9oPM4
+7HLwEXWdyzRSjeZ2axfG34arJ45JK3VmgRAhpuo+9K4l/3wV3s6MJT/KYnAK9y8J
+ZgfIPxz88NtFMN9iiMG1D53Dn0reWVlHxYciNuaCp+0KueIHoI17eko8cdLiA6Ef
+MgfdG+RCzgwARWGAtQsgWSl4vflVy2PFPEz0tv/bal8xa5meLMFrUKTX5hgUvYU/
+Z6tGn6D/Qqc6f1zLXbBwHSs09dR2CQzreExZBfMzQsNhFRAbd03OIozUhfJFfbdT
+6u9AWpQKXCBfTkBdYiJ23//OYb2MI3jSNwLgjt7RETeJ9r/tSQdirpLsQBqvFAnZ
+0E6yove+7u7Y/9waLd64NnHi/Hm3lCXRSHNboTXns5lndcEZOitHTtNCjv0xyBZm
+2tIMPNuzjsmhDYAPexZ3FL//2wmUspO8IFgV6dtxQ/PeEMMA3KgqlbbC1j+Qa3bb
+bP6MvPJwNQzcmRk13NfIRmPVNnGuV/u3gm3c
+-----END CERTIFICATE-----
+-----BEGIN CERTIFICATE-----
+MIICCTCCAY6gAwIBAgINAgPlwGjvYxqccpBQUjAKBggqhkjOPQQDAzBHMQswCQYD
+VQQGEwJVUzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2VzIExMQzEUMBIG
+A1UEAxMLR1RTIFJvb3QgUjQwHhcNMTYwNjIyMDAwMDAwWhcNMzYwNjIyMDAwMDAw
+WjBHMQswCQYDVQQGEwJVUzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2Vz
+IExMQzEUMBIGA1UEAxMLR1RTIFJvb3QgUjQwdjAQBgcqhkjOPQIBBgUrgQQAIgNi
+AATzdHOnaItgrkO4NcWBMHtLSZ37wWHO5t5GvWvVYRg1rkDdc/eJkTBa6zzuhXyi
+QHY7qca4R9gq55KRanPpsXI5nymfopjTX15YhmUPoYRlBtHci8nHc8iMai/lxKvR
+HYqjQjBAMA4GA1UdDwEB/wQEAwIBhjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQW
+BBSATNbrdP9JNqPV2Py1PsVq8JQdjDAKBggqhkjOPQQDAwNpADBmAjEA6ED/g94D
+9J+uHXqnLrmvT/aDHQ4thQEd0dlq7A/Cr8deVl5c1RxYIigL9zC2L7F8AjEA8GE8
+p/SgguMh1YQdc4acLa/KNJvxn7kjNuK8YAOdgLOaVsjh4rsUecrNIdSUtUlD
+-----END CERTIFICATE-----
+)PEM&quot;;
+</pre></details>
+<details><summary>LumenGrid_Relay_Stage1/Watchdog.h</summary><button type="button">Copy complete file</button><pre>#pragma once
+#include &lt;Arduino.h&gt;
+#include &lt;esp_attr.h&gt;
+#include &lt;esp_system.h&gt;
+#include &lt;esp_task_wdt.h&gt;
+#include &lt;esp_timer.h&gt;
+
+// The LG001 deadline supervisor adapted to the single active Stage 1 worker.
+// A healthy failed attempt is progress. The timer never feeds a stalled worker.
+namespace wd {
+constexpr uint32_t magic = 0x4c475231;
+struct Trace { uint32_t signature, stage, expired; };
+RTC_NOINIT_ATTR static volatile Trace trace;
+enum Phase { Startup, Network, Time, TLS, Authentication, Database, Relay, Idle };
+static const char *const names[] = {&quot;startup&quot;,&quot;cellular&quot;,&quot;clock&quot;,&quot;TLS&quot;,&quot;sign-in&quot;,&quot;database&quot;,&quot;relay&quot;,&quot;idle/retry&quot;};
+static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
+static int64_t deadline = 0;
+static esp_timer_handle_t timer = nullptr;
+static esp_task_wdt_user_handle_t late = nullptr;
+static int64_t fallback = 0;
+inline void progress(Phase stage) {
+  portENTER_CRITICAL(&amp;lock);
+  int64_t now = esp_timer_get_time();
+  if (deadline &amp;&amp; now &gt;= deadline) trace.expired = 1;
+  if (!trace.expired) { trace.stage = stage; deadline = now + 120000000LL; }
+  portEXIT_CRITICAL(&amp;lock);
+}
+static void poll(void *) {
+  portENTER_CRITICAL(&amp;lock);
+  const int64_t now = esp_timer_get_time();
+  if (deadline &amp;&amp; now &gt;= deadline) trace.expired = 1;
+  bool expired = trace.expired;
+  portEXIT_CRITICAL(&amp;lock);
+  if (!expired) return;
+  if (!late) {
+    if (esp_task_wdt_add_user(&quot;LG001 relay gateway overdue&quot;, &amp;late) != ESP_OK) esp_restart();
+    fallback = now + (2LL * CONFIG_ESP_TASK_WDT_TIMEOUT_S + 2) * 1000000LL;
+  }
+  if (now &gt;= fallback) esp_restart();
+}
+inline bool begin() {
+  const auto reason = esp_reset_reason();
+  Serial.printf(&quot;[BOOT] Reset reason %d%s\n&quot;, int(reason), reason == ESP_RST_BROWNOUT ? &quot; (brownout)&quot; : &quot;&quot;);
+  if (reason != ESP_RST_POWERON &amp;&amp; reason != ESP_RST_BROWNOUT &amp;&amp; trace.signature == magic &amp;&amp; trace.stage &lt;= Idle)
+    Serial.printf(&quot;[WDT] Previous stage %s, deadline exceeded %s\n&quot;, names[trace.stage], trace.expired ? &quot;yes&quot; : &quot;no&quot;);
+  trace.signature = magic; trace.stage = Startup; trace.expired = 0;
+  auto status = esp_task_wdt_status(nullptr);
+  if (status == ESP_ERR_INVALID_STATE) {
+    esp_task_wdt_config_t cfg{};
+    cfg.timeout_ms = CONFIG_ESP_TASK_WDT_TIMEOUT_S * 1000;
+#if CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0
+    cfg.idle_core_mask |= 1;
+#endif
+#if CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1
+    cfg.idle_core_mask |= 2;
+#endif
+    cfg.trigger_panic = true;
+    if (esp_task_wdt_init(&amp;cfg) != ESP_OK) return false;
+  } else if (status != ESP_OK &amp;&amp; status != ESP_ERR_NOT_FOUND) return false;
+  esp_timer_create_args_t args{};
+  args.callback = poll; args.dispatch_method = ESP_TIMER_TASK; args.name = &quot;LG1 relay deadline&quot;;
+  if (esp_timer_create(&amp;args, &amp;timer) != ESP_OK) return false;
+  progress(Startup);
+  return esp_timer_start_periodic(timer, 250000) == ESP_OK;
+}
+}
+</pre></details>
+<h2>Website</h2>
+<details><summary>Website/public/index.html</summary><button type="button">Copy complete file</button><pre>&lt;!doctype html&gt;
+&lt;html lang=&quot;en&quot;&gt;
+&lt;head&gt;
+  &lt;meta charset=&quot;utf-8&quot;&gt;&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;&gt;
+  &lt;meta name=&quot;theme-color&quot; content=&quot;#113b35&quot;&gt;&lt;meta name=&quot;referrer&quot; content=&quot;no-referrer&quot;&gt;
+  &lt;title&gt;LG001 relay control · LumenGrid&lt;/title&gt;&lt;link rel=&quot;stylesheet&quot; href=&quot;./style.css&quot;&gt;
+&lt;/head&gt;
+&lt;body&gt;
+&lt;header class=&quot;top&quot;&gt;&lt;div class=&quot;brand&quot;&gt;&lt;span aria-hidden=&quot;true&quot; class=&quot;mark&quot;&gt;&lt;/span&gt;LumenGrid&lt;/div&gt;&lt;span&gt;Device control&lt;/span&gt;&lt;/header&gt;
+&lt;main&gt;
+  &lt;div class=&quot;title&quot;&gt;&lt;div&gt;&lt;p class=&quot;context&quot;&gt;Gateway LG001&lt;/p&gt;&lt;h1&gt;Relay control&lt;/h1&gt;&lt;/div&gt;
+  &lt;span id=&quot;network&quot; class=&quot;pill&quot; data-tone=&quot;neutral&quot;&gt;Status unknown&lt;/span&gt;&lt;/div&gt;
+  &lt;section id=&quot;login&quot; class=&quot;card&quot;&gt;&lt;h2&gt;Operator sign-in&lt;/h2&gt;&lt;p&gt;Use the website account assigned to LG001.&lt;/p&gt;
+    &lt;form id=&quot;loginForm&quot;&gt;&lt;label&gt;Email&lt;input id=&quot;email&quot; type=&quot;email&quot; autocomplete=&quot;username&quot; required&gt;&lt;/label&gt;
+    &lt;label&gt;Password&lt;input id=&quot;password&quot; type=&quot;password&quot; autocomplete=&quot;current-password&quot; required&gt;&lt;/label&gt;&lt;button id=&quot;signIn&quot; disabled&gt;Sign in&lt;/button&gt;&lt;/form&gt;
+    &lt;p id=&quot;loginStatus&quot; role=&quot;status&quot;&gt;Loading configuration…&lt;/p&gt;
+  &lt;/section&gt;
+  &lt;section id=&quot;controls&quot; class=&quot;card&quot; hidden&gt;
+    &lt;div class=&quot;row&quot;&gt;&lt;div&gt;&lt;p class=&quot;context&quot;&gt;Output channel&lt;/p&gt;&lt;h2&gt;Relay 1&lt;/h2&gt;&lt;/div&gt;&lt;span id=&quot;mode&quot; class=&quot;pill&quot;&gt;Mode unknown&lt;/span&gt;&lt;/div&gt;
+    &lt;div class=&quot;metric&quot;&gt;&lt;span&gt;Last reported GPIO output&lt;/span&gt;&lt;strong id=&quot;output&quot;&gt;Unknown&lt;/strong&gt;&lt;small&gt;Lamp feedback is unavailable in Stage 1.&lt;/small&gt;&lt;/div&gt;
+    &lt;div class=&quot;buttons&quot;&gt;&lt;button id=&quot;on&quot; class=&quot;go&quot; disabled&gt;Turn ON&lt;/button&gt;&lt;button id=&quot;off&quot; class=&quot;stop&quot; disabled&gt;Turn OFF&lt;/button&gt;&lt;/div&gt;
+    &lt;p class=&quot;status&quot; id=&quot;status&quot; role=&quot;status&quot; aria-live=&quot;polite&quot;&gt;Waiting for Firebase…&lt;/p&gt;
+    &lt;dl&gt;&lt;div&gt;&lt;dt&gt;Last requested state&lt;/dt&gt;&lt;dd id=&quot;requested&quot;&gt;—&lt;/dd&gt;&lt;/div&gt;&lt;div&gt;&lt;dt&gt;Command ID&lt;/dt&gt;&lt;dd id=&quot;commandId&quot;&gt;—&lt;/dd&gt;&lt;/div&gt;
+      &lt;div&gt;&lt;dt&gt;Last matching response&lt;/dt&gt;&lt;dd id=&quot;response&quot;&gt;—&lt;/dd&gt;&lt;/div&gt;&lt;div&gt;&lt;dt&gt;Last heartbeat&lt;/dt&gt;&lt;dd id=&quot;heartbeat&quot;&gt;—&lt;/dd&gt;&lt;/div&gt;
+      &lt;div&gt;&lt;dt&gt;Gateway session&lt;/dt&gt;&lt;dd id=&quot;session&quot;&gt;—&lt;/dd&gt;&lt;/div&gt;&lt;/dl&gt;
+    &lt;label class=&quot;check&quot;&gt;&lt;input type=&quot;checkbox&quot; id=&quot;probe&quot;&gt;Website-only write test&lt;/label&gt;&lt;small&gt;This writes to a separate test path. The gateway never reads it.&lt;/small&gt;
+    &lt;div class=&quot;account&quot;&gt;&lt;span id=&quot;operator&quot;&gt;&lt;/span&gt;&lt;button id=&quot;signOut&quot; class=&quot;link&quot;&gt;Sign out&lt;/button&gt;&lt;/div&gt;
+  &lt;/section&gt;
+&lt;/main&gt;&lt;script type=&quot;module&quot; src=&quot;./script.js&quot;&gt;&lt;/script&gt;
+&lt;/body&gt;&lt;/html&gt;
+</pre></details>
+<details><summary>Website/public/style.css</summary><button type="button">Copy complete file</button><pre>:root{font:16px/1.45 system-ui,Segoe UI,sans-serif;color:#182f2f;background:#f2f5f3;color-scheme:light}
+*{box-sizing:border-box}body{margin:0} .top{background:#113b35;color:white;padding:1.15rem max(1.25rem,calc((100vw - 62rem)/2));display:flex;justify-content:space-between;align-items:center;gap:1rem}.top&gt;span{color:#d1e0d9;font-size:.88rem}.brand{font-weight:750;font-size:1.18rem;display:flex;align-items:center;gap:.62rem}.mark{display:inline-block;width:1.05rem;height:1.1rem;border:3px solid #b5e0aa;border-top:0;border-right:0;transform:skewY(-12deg)}main{max-width:47rem;margin:clamp(2rem,7vw,4.6rem) auto;padding:0 1.1rem 3rem}.title,.row,.account{display:flex;align-items:center;justify-content:space-between;gap:.8rem}.title{margin-bottom:1.45rem}.context{margin:0;color:#516d65;font-size:.84rem;font-weight:650}.card{background:#fff;border:1px solid #d7e2dd;border-radius:16px;padding:clamp(1.1rem,4vw,2.25rem);box-shadow:0 5px 22px #12382c09}.card[hidden]{display:none}h1,h2,p{margin:0}h1{font-size:clamp(2rem,6vw,3.15rem);line-height:1.12;letter-spacing:-.045em}h2{font-size:1.55rem;letter-spacing:-.03em}.card&gt;p,.card&gt;small{margin-top:.55rem}small{display:block;color:#53675f;font-size:.83rem}.pill{border-radius:999px;padding:.4rem .8rem;white-space:nowrap;background:#edf1ee;font-weight:650;color:#43564f;font-size:.82rem}.pill[data-tone=ok],.status[data-tone=ok]{background:#e4f4e8;color:#15552c}.pill[data-tone=bad],.status[data-tone=bad]{background:#fcebed;color:#8d2034}.status[data-tone=wait],.status[data-tone=warn],.pill[data-tone=warn]{background:#fff3d9;color:#684c08}.metric{margin:1.45rem 0;background:#f4f7f5;border-radius:9px;padding:1rem 1.2rem}.metric span{font-size:.9rem;color:#52665e}.metric strong{display:block;font-size:2rem;line-height:1.22;letter-spacing:-.04em;margin:.12rem 0 .25rem}.buttons{display:grid;grid-template-columns:1fr 1fr;gap:.65rem}button{font:inherit;font-weight:650;border:none;border-radius:7px;cursor:pointer;color:white;background:#1c5349;padding:.72rem 1rem;min-height:44px}button.go{background:#217047}button.stop{background:#ad3947}button:disabled{opacity:.47;cursor:default}button:focus-visible,input:focus-visible{outline:3px solid #a36e10;outline-offset:3px}.status{border-radius:7px;padding:.7rem .9rem;background:#edf1ee;font-size:.93rem}dl{margin:1.35rem 0}dl&gt;div{display:flex;justify-content:space-between;gap:1rem;border-bottom:1px solid #e7ece9;padding:.58rem 0}dt{color:#53655d}dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.check{display:flex;align-items:center;gap:.5rem;font-size:.94rem}.check input{width:1.1rem;height:1.1rem}.account{margin-top:1.5rem;border-top:1px solid #dce5df;padding-top:.85rem;font-size:.88rem}button.link{color:#235b4d;background:#edf4f0}form{display:grid;gap:.85rem;max-width:26rem;margin:1.4rem 0}form label{font-weight:620;font-size:.9rem}form input{display:block;margin-top:.35rem;width:100%;padding:.65rem .75rem;font:inherit;border:1px solid #aebdb5;border-radius:6px}#loginStatus{color:#515f59;font-size:.92rem}@media(max-width:420px){dl&gt;div{display:grid;gap:.2rem}dd{text-align:left}.card{padding:1rem}.account{overflow-wrap:anywhere}}
+</pre></details>
+<details><summary>Website/public/firebase-config.js</summary><button type="button">Copy complete file</button><pre>// Copy the public web app configuration from Firebase Console &gt; Project settings.
+// Never put the gateway password, device token or service-account credentials here.
+export const firebaseConfig = {
+  apiKey: &quot;&quot;,
+  authDomain: &quot;lumengrid-562ca.firebaseapp.com&quot;,
+  databaseURL: &quot;https://lumengrid-562ca-default-rtdb.asia-southeast1.firebasedatabase.app&quot;,
+  projectId: &quot;lumengrid-562ca&quot;,
+  appId: &quot;&quot;
+};
+</pre></details>
+<details><summary>Website/public/relay-protocol.js</summary><button type="button">Copy complete file</button><pre>// Pure protocol functions shared by the screen and its offline checks.
+export const BASE = &quot;relayStage1/LG001/RLY1&quot;;
+export const SERVER_TIME = { &quot;.sv&quot;: &quot;timestamp&quot; };
+export function isOnline(connected, offsetReady, h, now) {
+  return Boolean(connected &amp;&amp; offsetReady &amp;&amp; h &amp;&amp; [&quot;TEST&quot;,&quot;LIVE&quot;].includes(h.mode) &amp;&amp;
+    Number.isInteger(h.lastSeen) &amp;&amp; Number.isInteger(h.heartbeatMs) &amp;&amp;
+    h.heartbeatMs &gt;= 5000 &amp;&amp; h.heartbeatMs &lt;= 60000 &amp;&amp;
+    /^[a-f0-9]{8}-[a-f0-9]{8}-[a-f0-9]{8}$/.test(h.session) &amp;&amp;
+    now &gt;= h.lastSeen - 1500 &amp;&amp; now - h.lastSeen &lt; 3 * h.heartbeatMs);
+}
+export function matches(c, a) {
+  return Boolean(c &amp;&amp; a &amp;&amp; c.commandId === a.commandId &amp;&amp; c.session === a.session &amp;&amp;
+    c.mode === a.mode &amp;&amp; c.sequence === a.sequence &amp;&amp; c.state === a.requestedState);
+}
+export function pending(h, c, a, now) {
+  return Boolean(h &amp;&amp; c &amp;&amp; h.session === c.session &amp;&amp; h.mode === c.mode &amp;&amp;
+    c.expiresAt &gt; now &amp;&amp; !matches(c, a));
+}
+export function commandFor(h, prior, id, state, now) {
+  if (![&quot;ON&quot;,&quot;OFF&quot;].includes(state) || !/^[-a-zA-Z0-9_]{20}$/.test(id)) throw Error(&quot;Invalid relay command.&quot;);
+  if (!h) return {deviceId:&quot;LG001&quot;, relay:&quot;RLY1&quot;, commandId:id, state, mode:&quot;WEB_ONLY&quot;, issuedAt:SERVER_TIME};
+  if (!Number.isInteger(h.commandTimeoutMs) || h.commandTimeoutMs &lt; 8000 || h.commandTimeoutMs &gt; 60000)
+    throw Error(&quot;Invalid device command timeout.&quot;);
+  const sequence = prior &amp;&amp; prior.session === h.session ? prior.sequence + 1 : 1;
+  return {deviceId:&quot;LG001&quot;, relay:&quot;RLY1&quot;, state, commandId:id, issuedAt:SERVER_TIME,
+    expiresAt:Math.floor(now + h.commandTimeoutMs - 1500), sequence, mode:h.mode, session:h.session};
+}
+export function outcome(c, a, now, currentSession) {
+  if (!c) return {tone:&quot;neutral&quot;, text:&quot;Waiting for a command.&quot;};
+  if (matches(c,a)) {
+    if (a.result === &quot;TEST_RECEIVED&quot; &amp;&amp; a.mode === &quot;TEST&quot; &amp;&amp; a.appliedState === &quot;DISABLED&quot;)
+      return {tone:&quot;ok&quot;,text:c.state+&quot; command received by ESP32. Physical relay disabled.&quot;};
+    if (a.result === &quot;APPLIED&quot; &amp;&amp; a.mode === &quot;LIVE&quot; &amp;&amp; a.appliedState === c.state)
+      return {tone:&quot;ok&quot;,text:&quot;Relay &quot;+c.state+&quot; command acknowledged. GPIO readback &quot;+a.appliedState+&quot;.&quot;};
+    if (a.result === &quot;INTERRUPTED&quot;) return {tone:&quot;bad&quot;,text:&quot;Device restarted during processing. Previous output is unknown.&quot;};
+    return {tone:&quot;bad&quot;,text:&quot;Device reported &quot;+a.result+&quot;. Reported output &quot;+a.appliedState+&quot;.&quot;};
+  }
+  if (currentSession &amp;&amp; currentSession !== c.session) return {tone:&quot;warn&quot;,text:&quot;Previous session. This command cannot run in the current session.&quot;};
+  if (now &gt;= c.expiresAt) return {tone:&quot;warn&quot;,text:&quot;Timed out waiting for a matching acknowledgement. Output is unconfirmed.&quot;};
+  return {tone:&quot;wait&quot;,text:&quot;Waiting for device acknowledgement…&quot;};
+}
+</pre></details>
+<details><summary>Website/public/script.js</summary><button type="button">Copy complete file</button><pre>import { firebaseConfig } from &quot;./firebase-config.js&quot;;
+import { BASE, isOnline, commandFor, matches, pending, outcome } from &quot;./relay-protocol.js&quot;;
+
+const el = id =&gt; document.getElementById(id);
+const put = (id, txt) =&gt; { el(id).textContent = txt; };
+const formatTime = t =&gt; Number.isFinite(t) ? new Date(t).toLocaleString() : &quot;—&quot;;
+function label(id, txt, tone) { put(id,txt); el(id).dataset.tone=tone; }
+
+async function start() {
+  if (!firebaseConfig.apiKey || !firebaseConfig.appId || !firebaseConfig.databaseURL) {
+    put(&quot;loginStatus&quot;,&quot;Open public/firebase-config.js and enter your Firebase web app settings, then reload.&quot;);
+    return;
+  }
+  const sdk = &quot;https://www.gstatic.com/firebasejs/11.10.0/&quot;;
+  const [{initializeApp},authSdk,dbSdk] = await Promise.all([
+    import(sdk+&quot;firebase-app.js&quot;),import(sdk+&quot;firebase-auth.js&quot;),import(sdk+&quot;firebase-database.js&quot;)
+  ]);
+  const app=initializeApp(firebaseConfig), auth=authSdk.getAuth(app), db=dbSdk.getDatabase(app);
+  await authSdk.setPersistence(auth,authSdk.browserSessionPersistence);
+  const ref=p=&gt;dbSdk.ref(db,p), watchers=[];
+  let ackStop=null, epoch=0, busy=false, note=null, obs=null, active=null, watchKey=&quot;&quot;;
+  function clean() {
+    epoch++; watchers.splice(0).forEach(fn=&gt;fn()); if (ackStop) ackStop();
+    ackStop=null; watchKey=&quot;&quot;; busy=false; note=null; active=null;
+    obs={health:null,command:null,ack:null,probe:null,connected:false,offset:0,timeReady:false,
+      healthRead:false,commandRead:false,probeRead:false,ackRead:false,issue:&quot;&quot;};
+  }
+  const now=()=&gt;Date.now()+obs.offset;
+  function paint() {
+    if (!auth.currentUser || !obs) return;
+    const h=obs.health, c=obs.command, a=obs.ack, n=now(), probe=el(&quot;probe&quot;).checked;
+    const online=isOnline(obs.connected,obs.timeReady,h,n);
+    const same=h &amp;&amp; c &amp;&amp; h.session===c.session &amp;&amp; h.mode===c.mode;
+    const match=matches(c,a);
+    label(&quot;network&quot;, !obs.connected?&quot;Website disconnected&quot;:!obs.healthRead?&quot;Checking gateway&quot;:online?&quot;Online&quot;:&quot;Offline&quot;,online?&quot;ok&quot;:&quot;warn&quot;);
+    put(&quot;mode&quot;,h?h.mode:&quot;Mode unknown&quot;);
+    let out=h?h.output:&quot;Unknown&quot;;
+    if (same &amp;&amp; match &amp;&amp; a.result===&quot;APPLIED&quot; &amp;&amp; a.acknowledgedAt&gt;=h.lastSeen) out=a.appliedState;
+    put(&quot;output&quot;,out===&quot;DISABLED&quot;?&quot;Disabled in TEST&quot;:out);
+    put(&quot;heartbeat&quot;,formatTime(h?.lastSeen)); put(&quot;session&quot;,h?.session || &quot;—&quot;);
+    const shown=probe?obs.probe:c;
+    put(&quot;requested&quot;,shown?.state || &quot;—&quot;); put(&quot;commandId&quot;,shown?.commandId || &quot;—&quot;);
+    put(&quot;response&quot;,!probe &amp;&amp; match?formatTime(a.acknowledgedAt):&quot;—&quot;);
+    let msg;
+    if (probe) msg=obs.probe ? {tone:&quot;ok&quot;,text:obs.probe.state+&quot; stored in Firebase. Website-only test; no ESP32 acknowledgement expected.&quot;}
+      : {tone:&quot;neutral&quot;,text:&quot;Send ON or OFF to test the website write with the gateway disconnected.&quot;};
+    else if (c) msg=outcome(c,a,n,h?.session);
+    else msg={tone:&quot;neutral&quot;,text:online?&quot;Ready for a command.&quot;:&quot;Waiting for a fresh gateway heartbeat.&quot;};
+    if (!obs.connected) msg={tone:&quot;warn&quot;,text:&quot;Website disconnected. Displayed values are last known.&quot;};
+    if (note) msg=note;
+    if (obs.issue) msg={tone:&quot;bad&quot;,text:obs.issue};
+    label(&quot;status&quot;,msg.text,msg.tone);
+    const allowed=!busy &amp;&amp; !obs.issue &amp;&amp; obs.connected &amp;&amp; obs.timeReady &amp;&amp;
+      (probe?obs.probeRead:online &amp;&amp; obs.commandRead &amp;&amp; (!c || obs.ackRead) &amp;&amp; !pending(h,c,a,n));
+    el(&quot;on&quot;).disabled=!allowed; el(&quot;off&quot;).disabled=!allowed; el(&quot;probe&quot;).disabled=busy;
+  }
+  function listen(path,cb) {
+    const ours=epoch;
+    return dbSdk.onValue(ref(path),snap=&gt;{ if (epoch===ours) { cb(snap.val()); paint(); } },
+      err=&gt;{ if (epoch===ours) { obs.issue=&quot;Firebase read denied or failed (&quot;+err.code+&quot;). Check this operator’s LG001 access and the rules, then sign in again.&quot;; paint(); } });
+  }
+  function observeCommand(c) {
+    obs.command=c; obs.commandRead=true;
+    const key=c ? [c.mode,c.commandId,c.sequence,c.session].join(&quot;/&quot;) : &quot;&quot;;
+    if (key===watchKey) return;
+    if (ackStop) ackStop(); ackStop=null; watchKey=key; obs.ack=null; obs.ackRead=false;
+    if (!c) return;
+    ackStop=listen(BASE+&quot;/acknowledgements/&quot;+c.mode+&quot;/&quot;+c.commandId,a=&gt;{
+      if (watchKey!==key) return;
+      obs.ack=a; obs.ackRead=true;
+      if (active===c.commandId &amp;&amp; matches(c,a)) note=null;
+    });
+    if (active===c.commandId) note=null;
+  }
+  el(&quot;signIn&quot;).disabled=false; put(&quot;loginStatus&quot;,&quot;&quot;);
+  el(&quot;loginForm&quot;).addEventListener(&quot;submit&quot;,async event=&gt;{
+    event.preventDefault(); el(&quot;signIn&quot;).disabled=true;
+    try { await authSdk.signInWithEmailAndPassword(auth,el(&quot;email&quot;).value.trim(),el(&quot;password&quot;).value); }
+    catch(error) { put(&quot;loginStatus&quot;,&quot;Sign-in failed (&quot;+error.code+&quot;). Check the operator account and Email/Password provider.&quot;); }
+    finally { el(&quot;password&quot;).value=&quot;&quot;; el(&quot;signIn&quot;).disabled=false; }
+  });
+  el(&quot;signOut&quot;).onclick=()=&gt;authSdk.signOut(auth).catch(()=&gt;{ note={tone:&quot;bad&quot;,text:&quot;Sign-out failed. Please retry.&quot;}; paint(); });
+  authSdk.onAuthStateChanged(auth,user=&gt;{
+    clean(); el(&quot;login&quot;).hidden=!!user; el(&quot;controls&quot;).hidden=!user; el(&quot;probe&quot;).checked=false;
+    label(&quot;network&quot;,&quot;Status unknown&quot;,&quot;neutral&quot;);
+    if (!user) return;
+    put(&quot;operator&quot;,user.email || &quot;Signed-in operator&quot;);
+    watchers.push(listen(&quot;.info/connected&quot;,v=&gt;{ obs.connected=v===true; }),
+      listen(&quot;.info/serverTimeOffset&quot;,v=&gt;{ obs.offset=typeof v===&quot;number&quot;?v:0; obs.timeReady=typeof v===&quot;number&quot;; }),
+      listen(BASE+&quot;/health&quot;,v=&gt;{obs.health=v; obs.healthRead=true;}),
+      listen(BASE+&quot;/command&quot;,observeCommand),
+      listen(BASE+&quot;/websiteTest&quot;,v=&gt;{obs.probe=v; obs.probeRead=true; if (v &amp;&amp; active===v.commandId) note=null;}));
+    paint();
+  });
+  async function send(state) {
+    if (busy || el(state===&quot;ON&quot;?&quot;on&quot;:&quot;off&quot;).disabled) return;
+    const user=auth.currentUser, ours=epoch, probe=el(&quot;probe&quot;).checked;
+    const path=BASE+(probe?&quot;/websiteTest&quot;:&quot;/command&quot;);
+    const id=dbSdk.push(ref(path)).key;
+    busy=true; active=id; note={tone:&quot;wait&quot;,text:&quot;Sending &quot;+state+&quot; command…&quot;}; paint();
+    let timeout;
+    try {
+      const data=commandFor(probe?null:obs.health,obs.command,id,state,now());
+      const token=await user.getIdToken();
+      if (epoch!==ours || !obs.connected) throw Error(&quot;Connection or sign-in changed.&quot;);
+      const url=new URL(firebaseConfig.databaseURL.replace(/\/$/,&quot;&quot;)+&quot;/&quot;+path+&quot;.json&quot;);
+      url.searchParams.set(&quot;auth&quot;,token);
+      const controller=new AbortController(); timeout=setTimeout(()=&gt;controller.abort(),8000);
+      // One network write, with a fixed expiry. Never enqueue an offline actuation in the SDK.
+      const result=await fetch(url,{method:&quot;PUT&quot;,headers:{&quot;Content-Type&quot;:&quot;application/json&quot;},body:JSON.stringify(data),signal:controller.signal,cache:&quot;no-store&quot;,referrerPolicy:&quot;no-referrer&quot;});
+      if (!result.ok) throw Error(&quot;Firebase declined the write (HTTP &quot;+result.status+&quot;). Check the role, session, expiry and pending command.&quot;);
+      if (epoch!==ours) return;
+      const saved=await result.json();
+      if (saved?.commandId!==id || !Number.isFinite(saved.issuedAt)) throw Error(&quot;Server confirmation could not be verified.&quot;);
+      if (probe) { obs.probe=saved; note=null; }
+      else { if (obs.command?.commandId!==id &amp;&amp; (!obs.command || obs.command.issuedAt&lt;=saved.issuedAt)) observeCommand(saved); note=null; }
+    } catch(error) {
+      if (epoch!==ours) return;
+      const seen=(probe?obs.probe:obs.command)?.commandId===id;
+      if (!seen) note={tone:&quot;bad&quot;,text:error.name===&quot;AbortError&quot; || error instanceof TypeError ?
+        &quot;Write confirmation unavailable. Check the command ID in Firebase before sending again. ID &quot;+id+&quot;.&quot; : error.message};
+    } finally {
+      clearTimeout(timeout);
+      if (epoch===ours) { busy=false; paint(); }
+    }
+  }
+  el(&quot;on&quot;).onclick=()=&gt;send(&quot;ON&quot;); el(&quot;off&quot;).onclick=()=&gt;send(&quot;OFF&quot;);
+  el(&quot;probe&quot;).onchange=()=&gt;{ note=null; paint(); };
+  setInterval(paint,500);
+}
+start().catch(()=&gt;put(&quot;loginStatus&quot;,&quot;Could not load Firebase. Check the internet connection, web configuration and SDK access, then reload.&quot;));
+</pre></details>
+<details><summary>Website/firebase.json</summary><button type="button">Copy complete file</button><pre>{
+  &quot;hosting&quot;: {
+    &quot;target&quot;: &quot;relaystage1&quot;,
+    &quot;public&quot;: &quot;public&quot;,
+    &quot;ignore&quot;: [&quot;firebase.json&quot;, &quot;**/.*&quot;, &quot;**/node_modules/**&quot;],
+    &quot;headers&quot;: [{&quot;source&quot;: &quot;**&quot;, &quot;headers&quot;: [{&quot;key&quot;:&quot;Cache-Control&quot;,&quot;value&quot;:&quot;no-cache&quot;}]}]
+  }
+}
+</pre></details>
+<h2>Firebase administration</h2>
+<details><summary>Firebase/database.rules.json</summary><button type="button">Copy complete file</button><pre>{
+  &quot;rules&quot;: {
+    &quot;relayOperators&quot;: {
+      &quot;.read&quot;: false,
+      &quot;.write&quot;: false
+    },
+    &quot;relayStage1&quot;: {
+      &quot;LG001&quot;: {
+        &quot;RLY1&quot;: {
+          &quot;health&quot;: {
+            &quot;.read&quot;: &quot;(auth != null &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;enabled&#x27;).val() === true &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).isString() &amp;&amp; auth.uid === root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).val()) || (auth != null &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;enabled&#x27;).val() === true &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).isString() &amp;&amp; auth.uid !== root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).val() &amp;&amp; root.child(&#x27;relayOperators/LG001&#x27;).child(auth.uid).val() === true)&quot;,
+            &quot;.write&quot;: &quot;auth != null &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;enabled&#x27;).val() === true &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).isString() &amp;&amp; auth.uid === root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).val() &amp;&amp; newData.exists()&quot;,
+            &quot;.validate&quot;: &quot;newData.hasChildren([&#x27;session&#x27;, &#x27;mode&#x27;, &#x27;output&#x27;, &#x27;heartbeatMs&#x27;, &#x27;commandTimeoutMs&#x27;, &#x27;lastSeen&#x27;]) &amp;&amp; ((newData.child(&#x27;mode&#x27;).val() === &#x27;TEST&#x27; &amp;&amp; newData.child(&#x27;output&#x27;).val() === &#x27;DISABLED&#x27;) || (newData.child(&#x27;mode&#x27;).val() === &#x27;LIVE&#x27; &amp;&amp; (newData.child(&#x27;output&#x27;).val() === &#x27;ON&#x27; || newData.child(&#x27;output&#x27;).val() === &#x27;OFF&#x27;)))&quot;,
+            &quot;session&quot;: {
+              &quot;.validate&quot;: &quot;newData.isString() &amp;&amp; newData.val().matches(/^[a-f0-9]{8}-[a-f0-9]{8}-[a-f0-9]{8}$/)&quot;
+            },
+            &quot;mode&quot;: {
+              &quot;.validate&quot;: &quot;newData.val() === &#x27;TEST&#x27; || newData.val() === &#x27;LIVE&#x27;&quot;
+            },
+            &quot;output&quot;: {
+              &quot;.validate&quot;: &quot;newData.val() === &#x27;DISABLED&#x27; || newData.val() === &#x27;ON&#x27; || newData.val() === &#x27;OFF&#x27;&quot;
+            },
+            &quot;heartbeatMs&quot;: {
+              &quot;.validate&quot;: &quot;newData.isNumber() &amp;&amp; newData.val() % 1 === 0 &amp;&amp; newData.val() &gt;= 5000 &amp;&amp; newData.val() &lt;= 60000&quot;
+            },
+            &quot;commandTimeoutMs&quot;: {
+              &quot;.validate&quot;: &quot;newData.isNumber() &amp;&amp; newData.val() % 1 === 0 &amp;&amp; newData.val() &gt;= 8000 &amp;&amp; newData.val() &lt;= 60000&quot;
+            },
+            &quot;lastSeen&quot;: {
+              &quot;.validate&quot;: &quot;newData.isNumber() &amp;&amp; newData.val() === now&quot;
+            },
+            &quot;$other&quot;: {
+              &quot;.validate&quot;: &quot;false&quot;
+            }
+          },
+          &quot;command&quot;: {
+            &quot;.read&quot;: &quot;(auth != null &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;enabled&#x27;).val() === true &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).isString() &amp;&amp; auth.uid === root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).val()) || (auth != null &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;enabled&#x27;).val() === true &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).isString() &amp;&amp; auth.uid !== root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).val() &amp;&amp; root.child(&#x27;relayOperators/LG001&#x27;).child(auth.uid).val() === true)&quot;,
+            &quot;.write&quot;: &quot;auth != null &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;enabled&#x27;).val() === true &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).isString() &amp;&amp; auth.uid !== root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).val() &amp;&amp; root.child(&#x27;relayOperators/LG001&#x27;).child(auth.uid).val() === true &amp;&amp; newData.exists()&quot;,
+            &quot;.validate&quot;: &quot;newData.hasChildren([&#x27;commandId&#x27;, &#x27;deviceId&#x27;, &#x27;relay&#x27;, &#x27;state&#x27;, &#x27;issuedAt&#x27;, &#x27;mode&#x27;, &#x27;session&#x27;, &#x27;sequence&#x27;, &#x27;expiresAt&#x27;]) &amp;&amp; newData.child(&#x27;mode&#x27;).val() === root.child(&#x27;relayStage1/LG001/RLY1/health&#x27;).child(&#x27;mode&#x27;).val() &amp;&amp; newData.child(&#x27;session&#x27;).val() === root.child(&#x27;relayStage1/LG001/RLY1/health&#x27;).child(&#x27;session&#x27;).val() &amp;&amp; root.child(&#x27;relayStage1/LG001/RLY1/health&#x27;).child(&#x27;lastSeen&#x27;).val() &lt;= now &amp;&amp; root.child(&#x27;relayStage1/LG001/RLY1/health&#x27;).child(&#x27;lastSeen&#x27;).val() &gt; now - 3 * root.child(&#x27;relayStage1/LG001/RLY1/health&#x27;).child(&#x27;heartbeatMs&#x27;).val() &amp;&amp; newData.child(&#x27;expiresAt&#x27;).val() &gt; now &amp;&amp; newData.child(&#x27;expiresAt&#x27;).val() &lt;= now + root.child(&#x27;relayStage1/LG001/RLY1/health&#x27;).child(&#x27;commandTimeoutMs&#x27;).val() &amp;&amp; !root.child(&#x27;relayStage1/LG001/RLY1/acknowledgements&#x27;).child(newData.child(&#x27;mode&#x27;).val()).child(newData.child(&#x27;commandId&#x27;).val()).exists() &amp;&amp; (!data.exists() || newData.child(&#x27;commandId&#x27;).val() !== data.child(&#x27;commandId&#x27;).val()) &amp;&amp; (((!data.exists() || data.child(&#x27;session&#x27;).val() !== newData.child(&#x27;session&#x27;).val()) &amp;&amp; newData.child(&#x27;sequence&#x27;).val() === 1) || (data.exists() &amp;&amp; data.child(&#x27;session&#x27;).val() === newData.child(&#x27;session&#x27;).val() &amp;&amp; newData.child(&#x27;sequence&#x27;).val() === data.child(&#x27;sequence&#x27;).val() + 1 &amp;&amp; (data.child(&#x27;expiresAt&#x27;).val() &lt;= now || (root.child(&#x27;relayStage1/LG001/RLY1/acknowledgements&#x27;).child(data.child(&#x27;mode&#x27;).val()).child(data.child(&#x27;commandId&#x27;).val()).child(&#x27;session&#x27;).val() === data.child(&#x27;session&#x27;).val() &amp;&amp; root.child(&#x27;relayStage1/LG001/RLY1/acknowledgements&#x27;).child(data.child(&#x27;mode&#x27;).val()).child(data.child(&#x27;commandId&#x27;).val()).child(&#x27;sequence&#x27;).val() === data.child(&#x27;sequence&#x27;).val()))))&quot;,
+            &quot;commandId&quot;: {
+              &quot;.validate&quot;: &quot;newData.isString() &amp;&amp; newData.val().matches(/^[-a-zA-Z0-9_]{20}$/)&quot;
+            },
+            &quot;deviceId&quot;: {
+              &quot;.validate&quot;: &quot;newData.val() === &#x27;LG001&#x27;&quot;
+            },
+            &quot;relay&quot;: {
+              &quot;.validate&quot;: &quot;newData.val() === &#x27;RLY1&#x27;&quot;
+            },
+            &quot;state&quot;: {
+              &quot;.validate&quot;: &quot;newData.val() === &#x27;ON&#x27; || newData.val() === &#x27;OFF&#x27;&quot;
+            },
+            &quot;issuedAt&quot;: {
+              &quot;.validate&quot;: &quot;newData.isNumber() &amp;&amp; newData.val() === now&quot;
+            },
+            &quot;mode&quot;: {
+              &quot;.validate&quot;: &quot;newData.val() === &#x27;TEST&#x27; || newData.val() === &#x27;LIVE&#x27;&quot;
+            },
+            &quot;session&quot;: {
+              &quot;.validate&quot;: &quot;newData.isString() &amp;&amp; newData.val().matches(/^[a-f0-9]{8}-[a-f0-9]{8}-[a-f0-9]{8}$/)&quot;
+            },
+            &quot;sequence&quot;: {
+              &quot;.validate&quot;: &quot;newData.isNumber() &amp;&amp; newData.val() % 1 === 0 &amp;&amp; newData.val() &gt;= 1 &amp;&amp; newData.val() &lt;= 2147483647&quot;
+            },
+            &quot;expiresAt&quot;: {
+              &quot;.validate&quot;: &quot;newData.isNumber() &amp;&amp; newData.val() % 1 === 0 &amp;&amp; newData.val() &gt;= 1700000000000 &amp;&amp; newData.val() &lt;= 9007199254740991&quot;
+            },
+            &quot;$other&quot;: {
+              &quot;.validate&quot;: &quot;false&quot;
+            }
+          },
+          &quot;websiteTest&quot;: {
+            &quot;.read&quot;: &quot;auth != null &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;enabled&#x27;).val() === true &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).isString() &amp;&amp; auth.uid !== root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).val() &amp;&amp; root.child(&#x27;relayOperators/LG001&#x27;).child(auth.uid).val() === true&quot;,
+            &quot;.write&quot;: &quot;auth != null &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;enabled&#x27;).val() === true &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).isString() &amp;&amp; auth.uid !== root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).val() &amp;&amp; root.child(&#x27;relayOperators/LG001&#x27;).child(auth.uid).val() === true &amp;&amp; newData.exists()&quot;,
+            &quot;.validate&quot;: &quot;newData.hasChildren([&#x27;commandId&#x27;, &#x27;deviceId&#x27;, &#x27;relay&#x27;, &#x27;state&#x27;, &#x27;issuedAt&#x27;, &#x27;mode&#x27;])&quot;,
+            &quot;commandId&quot;: {
+              &quot;.validate&quot;: &quot;newData.isString() &amp;&amp; newData.val().matches(/^[-a-zA-Z0-9_]{20}$/)&quot;
+            },
+            &quot;deviceId&quot;: {
+              &quot;.validate&quot;: &quot;newData.val() === &#x27;LG001&#x27;&quot;
+            },
+            &quot;relay&quot;: {
+              &quot;.validate&quot;: &quot;newData.val() === &#x27;RLY1&#x27;&quot;
+            },
+            &quot;state&quot;: {
+              &quot;.validate&quot;: &quot;newData.val() === &#x27;ON&#x27; || newData.val() === &#x27;OFF&#x27;&quot;
+            },
+            &quot;issuedAt&quot;: {
+              &quot;.validate&quot;: &quot;newData.isNumber() &amp;&amp; newData.val() === now&quot;
+            },
+            &quot;mode&quot;: {
+              &quot;.validate&quot;: &quot;newData.val() === &#x27;WEB_ONLY&#x27;&quot;
+            },
+            &quot;$other&quot;: {
+              &quot;.validate&quot;: &quot;false&quot;
+            }
+          },
+          &quot;acknowledgements&quot;: {
+            &quot;$mode&quot;: {
+              &quot;$id&quot;: {
+                &quot;.read&quot;: &quot;(auth != null &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;enabled&#x27;).val() === true &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).isString() &amp;&amp; auth.uid === root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).val()) || (auth != null &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;enabled&#x27;).val() === true &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).isString() &amp;&amp; auth.uid !== root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).val() &amp;&amp; root.child(&#x27;relayOperators/LG001&#x27;).child(auth.uid).val() === true)&quot;,
+                &quot;.write&quot;: &quot;auth != null &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;enabled&#x27;).val() === true &amp;&amp; root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).isString() &amp;&amp; auth.uid === root.child(&#x27;gatewayRegistry/LG001&#x27;).child(&#x27;writerUid&#x27;).val() &amp;&amp; newData.exists()&quot;,
+                &quot;.validate&quot;: &quot;newData.hasChildren([&#x27;commandId&#x27;, &#x27;mode&#x27;, &#x27;session&#x27;, &#x27;sequence&#x27;, &#x27;requestedState&#x27;, &#x27;appliedState&#x27;, &#x27;result&#x27;, &#x27;processedAt&#x27;, &#x27;acknowledgedAt&#x27;]) &amp;&amp; newData.child(&#x27;commandId&#x27;).val() === $id &amp;&amp; newData.child(&#x27;mode&#x27;).val() === $mode &amp;&amp; newData.child(&#x27;processedAt&#x27;).val() &lt;= now + 60000 &amp;&amp; ((newData.child(&#x27;result&#x27;).val() === &#x27;TEST_RECEIVED&#x27; &amp;&amp; $mode === &#x27;TEST&#x27; &amp;&amp; newData.child(&#x27;appliedState&#x27;).val() === &#x27;DISABLED&#x27;) || (newData.child(&#x27;result&#x27;).val() === &#x27;APPLIED&#x27; &amp;&amp; $mode === &#x27;LIVE&#x27; &amp;&amp; newData.child(&#x27;appliedState&#x27;).val() === newData.child(&#x27;requestedState&#x27;).val()) || (newData.child(&#x27;result&#x27;).val() === &#x27;INTERRUPTED&#x27; &amp;&amp; newData.child(&#x27;appliedState&#x27;).val() === &#x27;UNKNOWN&#x27;) || ((newData.child(&#x27;result&#x27;).val() === &#x27;EXPIRED&#x27; || newData.child(&#x27;result&#x27;).val() === &#x27;INVALID&#x27; || newData.child(&#x27;result&#x27;).val() === &#x27;STORAGE_ERROR&#x27; || newData.child(&#x27;result&#x27;).val() === &#x27;OUTPUT_ERROR&#x27;) &amp;&amp; (($mode === &#x27;TEST&#x27; &amp;&amp; newData.child(&#x27;appliedState&#x27;).val() === &#x27;DISABLED&#x27;) || ($mode === &#x27;LIVE&#x27; &amp;&amp; (newData.child(&#x27;appliedState&#x27;).val() === &#x27;ON&#x27; || newData.child(&#x27;appliedState&#x27;).val() === &#x27;OFF&#x27;))))) &amp;&amp; (!data.exists() || (newData.child(&#x27;commandId&#x27;).val() === data.child(&#x27;commandId&#x27;).val() &amp;&amp; newData.child(&#x27;mode&#x27;).val() === data.child(&#x27;mode&#x27;).val() &amp;&amp; newData.child(&#x27;session&#x27;).val() === data.child(&#x27;session&#x27;).val() &amp;&amp; newData.child(&#x27;sequence&#x27;).val() === data.child(&#x27;sequence&#x27;).val() &amp;&amp; newData.child(&#x27;requestedState&#x27;).val() === data.child(&#x27;requestedState&#x27;).val() &amp;&amp; newData.child(&#x27;appliedState&#x27;).val() === data.child(&#x27;appliedState&#x27;).val() &amp;&amp; newData.child(&#x27;result&#x27;).val() === data.child(&#x27;result&#x27;).val() &amp;&amp; newData.child(&#x27;processedAt&#x27;).val() === data.child(&#x27;processedAt&#x27;).val()))&quot;,
+                &quot;commandId&quot;: {
+                  &quot;.validate&quot;: &quot;newData.isString() &amp;&amp; newData.val().matches(/^[-a-zA-Z0-9_]{20}$/)&quot;
+                },
+                &quot;mode&quot;: {
+                  &quot;.validate&quot;: &quot;newData.val() === &#x27;TEST&#x27; || newData.val() === &#x27;LIVE&#x27;&quot;
+                },
+                &quot;session&quot;: {
+                  &quot;.validate&quot;: &quot;newData.isString() &amp;&amp; newData.val().matches(/^[a-f0-9]{8}-[a-f0-9]{8}-[a-f0-9]{8}$/)&quot;
+                },
+                &quot;sequence&quot;: {
+                  &quot;.validate&quot;: &quot;newData.isNumber() &amp;&amp; newData.val() % 1 === 0 &amp;&amp; newData.val() &gt;= 1 &amp;&amp; newData.val() &lt;= 2147483647&quot;
+                },
+                &quot;requestedState&quot;: {
+                  &quot;.validate&quot;: &quot;newData.val() === &#x27;ON&#x27; || newData.val() === &#x27;OFF&#x27;&quot;
+                },
+                &quot;appliedState&quot;: {
+                  &quot;.validate&quot;: &quot;newData.val() === &#x27;ON&#x27; || newData.val() === &#x27;OFF&#x27; || newData.val() === &#x27;DISABLED&#x27; || newData.val() === &#x27;UNKNOWN&#x27;&quot;
+                },
+                &quot;result&quot;: {
+                  &quot;.validate&quot;: &quot;newData.val() === &#x27;TEST_RECEIVED&#x27; || newData.val() === &#x27;APPLIED&#x27; || newData.val() === &#x27;EXPIRED&#x27; || newData.val() === &#x27;INVALID&#x27; || newData.val() === &#x27;INTERRUPTED&#x27; || newData.val() === &#x27;STORAGE_ERROR&#x27; || newData.val() === &#x27;OUTPUT_ERROR&#x27;&quot;
+                },
+                &quot;processedAt&quot;: {
+                  &quot;.validate&quot;: &quot;newData.isNumber() &amp;&amp; newData.val() % 1 === 0 &amp;&amp; newData.val() &gt;= 1700000000000 &amp;&amp; newData.val() &lt;= 9007199254740991&quot;
+                },
+                &quot;acknowledgedAt&quot;: {
+                  &quot;.validate&quot;: &quot;newData.isNumber() &amp;&amp; newData.val() === now&quot;
+                },
+                &quot;$other&quot;: {
+                  &quot;.validate&quot;: &quot;false&quot;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+</pre></details>
+<details><summary>Firebase/database-structure.example.json</summary><button type="button">Copy complete file</button><pre>{
+  &quot;gatewayRegistry&quot;: {
+    &quot;LG001&quot;: {
+      &quot;enabled&quot;: true,
+      &quot;writerUid&quot;: &quot;EXISTING_DEVICE_UID&quot;
+    }
+  },
+  &quot;relayOperators&quot;: {
+    &quot;LG001&quot;: {
+      &quot;SEPARATE_OPERATOR_UID&quot;: true
+    }
+  },
+  &quot;relayStage1&quot;: {
+    &quot;LG001&quot;: {
+      &quot;RLY1&quot;: {
+        &quot;health&quot;: {
+          &quot;session&quot;: &quot;00000001-a1b2c3d4-00000001&quot;,
+          &quot;mode&quot;: &quot;TEST&quot;,
+          &quot;output&quot;: &quot;DISABLED&quot;,
+          &quot;heartbeatMs&quot;: 15000,
+          &quot;commandTimeoutMs&quot;: 20000,
+          &quot;lastSeen&quot;: 1800000004000
+        },
+        &quot;websiteTest&quot;: {
+          &quot;deviceId&quot;: &quot;LG001&quot;,
+          &quot;relay&quot;: &quot;RLY1&quot;,
+          &quot;commandId&quot;: &quot;-ExampleProbeKey0001&quot;,
+          &quot;mode&quot;: &quot;WEB_ONLY&quot;,
+          &quot;state&quot;: &quot;OFF&quot;,
+          &quot;issuedAt&quot;: 1800000000000
+        },
+        &quot;command&quot;: {
+          &quot;deviceId&quot;: &quot;LG001&quot;,
+          &quot;relay&quot;: &quot;RLY1&quot;,
+          &quot;commandId&quot;: &quot;-ExampleRelayCmd0001&quot;,
+          &quot;mode&quot;: &quot;TEST&quot;,
+          &quot;session&quot;: &quot;00000001-a1b2c3d4-00000001&quot;,
+          &quot;sequence&quot;: 1,
+          &quot;state&quot;: &quot;ON&quot;,
+          &quot;issuedAt&quot;: 1800000002000,
+          &quot;expiresAt&quot;: 1800000019900
+        },
+        &quot;acknowledgements&quot;: {
+          &quot;TEST&quot;: {
+            &quot;-ExampleRelayCmd0001&quot;: {
+              &quot;commandId&quot;: &quot;-ExampleRelayCmd0001&quot;,
+              &quot;mode&quot;: &quot;TEST&quot;,
+              &quot;session&quot;: &quot;00000001-a1b2c3d4-00000001&quot;,
+              &quot;sequence&quot;: 1,
+              &quot;requestedState&quot;: &quot;ON&quot;,
+              &quot;appliedState&quot;: &quot;DISABLED&quot;,
+              &quot;result&quot;: &quot;TEST_RECEIVED&quot;,
+              &quot;processedAt&quot;: 1800000003200,
+              &quot;acknowledgedAt&quot;: 1800000003500
+            }
+          }
+        }
+      }
+    }
+  }
+}
+</pre></details>
+<details><summary>Firebase/merge_rules.py</summary><button type="button">Copy complete file</button><pre>&quot;&quot;&quot;Compose a candidate rules file offline. This program never connects to Firebase.&quot;&quot;&quot;
+import argparse
+import json
+from pathlib import Path
+
+def has_grant(value):
+    return value not in (None, False, &quot;false&quot;)
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(&quot;current&quot;, type=Path, help=&quot;private JSON backup of the currently published rules&quot;)
+    parser.add_argument(&quot;output&quot;, type=Path, help=&quot;new filename for review&quot;)
+    args = parser.parse_args()
+    try:
+        current = json.loads(args.current.read_text(encoding=&quot;utf-8-sig&quot;))
+        addition = json.loads(Path(__file__).with_name(&quot;database.rules.json&quot;).read_text())[&quot;rules&quot;]
+        rules = current[&quot;rules&quot;]
+        if not isinstance(rules, dict):
+            raise ValueError(&quot;Expected an object under rules&quot;)
+        if any(k.startswith(&quot;$&quot;) for k in rules) or any(has_grant(rules.get(k)) for k in (&quot;.write&quot;, &quot;.read&quot;, &quot;.validate&quot;)):
+            raise ValueError(&quot;Root grants, wildcard children or root validation require manual review. See the guide before merging.&quot;)
+        for name, branch in addition.items():
+            if name in rules and rules[name] != branch:
+                raise ValueError(f&quot;Existing branch {name} differs. Review and merge manually.&quot;)
+            rules[name] = branch
+        with args.output.open(&quot;x&quot;, encoding=&quot;utf-8&quot;) as fp:
+            json.dump(current, fp, indent=2, ensure_ascii=False)
+            fp.write(&quot;\n&quot;)
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        parser.exit(1, f&quot;No deployable merge produced: {err}\n&quot;)
+    print(&quot;Candidate created. Check registry write permissions and role tests before publishing.&quot;)
+if __name__ == &quot;__main__&quot;:
+    main()
+</pre></details>
+<details><summary>Firebase/firebase.json</summary><button type="button">Copy complete file</button><pre>{&quot;database&quot;:{&quot;rules&quot;:&quot;database.rules.json&quot;},&quot;emulators&quot;:{&quot;database&quot;:{&quot;host&quot;:&quot;127.0.0.1&quot;,&quot;port&quot;:9000},&quot;ui&quot;:{&quot;enabled&quot;:false},&quot;singleProjectMode&quot;:true}}
+</pre></details>
+<details><summary>Firebase/package.json</summary><button type="button">Copy complete file</button><pre>{
+  &quot;name&quot;:&quot;lumengrid-relay-rules-check&quot;, &quot;private&quot;:true, &quot;type&quot;:&quot;module&quot;,
+  &quot;scripts&quot;:{&quot;check&quot;:&quot;firebase emulators:exec --only database --project demo-lumengrid-relay \&quot;node checks/rules.mjs\&quot;&quot;},
+  &quot;devDependencies&quot;:{&quot;@firebase/rules-unit-testing&quot;:&quot;4.0.1&quot;,&quot;firebase&quot;:&quot;11.10.0&quot;,&quot;firebase-tools&quot;:&quot;14.8.0&quot;}
+}
+</pre></details>
+<details><summary>Firebase/checks/rules.mjs</summary><button type="button">Copy complete file</button><pre>import {initializeTestEnvironment,assertSucceeds,assertFails} from &quot;@firebase/rules-unit-testing&quot;;
+import {readFile} from &quot;node:fs/promises&quot;;
+import {get,set,ref,serverTimestamp} from &quot;firebase/database&quot;;
+const env=await initializeTestEnvironment({projectId:&quot;demo-lumengrid-relay&quot;,database:{
+  host:&quot;127.0.0.1&quot;,port:9000,rules:await readFile(new URL(&quot;../database.rules.json&quot;,import.meta.url),&quot;utf8&quot;)
+}});
+const device=env.authenticatedContext(&quot;board-lg001&quot;).database();
+const operator=env.authenticatedContext(&quot;operator-one&quot;).database();
+const outsider=env.authenticatedContext(&quot;unassigned-user&quot;).database();
+const guest=env.unauthenticatedContext().database();
+const base=&quot;relayStage1/LG001/RLY1&quot;, session=&quot;00000001-a1b2c3d4-00000001&quot;;
+const write=(db,path,value)=&gt;set(ref(db,base+&quot;/&quot;+path),value);
+const a=&quot;-ExampleRelayCmd0001&quot;, b=&quot;-ExampleRelayCmd0002&quot;;
+const msg=(id,sequence,state)=&gt;({commandId:id,deviceId:&quot;LG001&quot;,relay:&quot;RLY1&quot;,session,mode:&quot;TEST&quot;,state,sequence,
+  issuedAt:serverTimestamp(),expiresAt:Date.now()+16000});
+const health=()=&gt;({session,mode:&quot;TEST&quot;,output:&quot;DISABLED&quot;,lastSeen:serverTimestamp(),commandTimeoutMs:20000,heartbeatMs:15000});
+try {
+  await env.clearDatabase();
+  await env.withSecurityRulesDisabled(async c=&gt;set(ref(c.database()),{
+    gatewayRegistry:{LG001:{enabled:true,writerUid:&quot;board-lg001&quot;}},relayOperators:{LG001:{&quot;operator-one&quot;:true}}}));
+  await assertSucceeds(write(device,&quot;health&quot;,health()));
+  await assertFails(write(operator,&quot;health&quot;,health()));
+  await assertFails(get(ref(guest,base+&quot;/health&quot;)));
+  await assertFails(set(ref(operator,&quot;relayOperators/LG001/someone&quot;),true));
+  await assertFails(set(ref(outsider,&quot;gatewayRegistry/LG001/writerUid&quot;),&quot;unassigned-user&quot;));
+  await assertFails(write(device,&quot;command&quot;,msg(a,1,&quot;ON&quot;)));
+  await assertFails(write(outsider,&quot;command&quot;,msg(a,1,&quot;ON&quot;)));
+  await assertFails(write(operator,&quot;command&quot;,{...msg(a,1,&quot;ON&quot;),mode:&quot;LIVE&quot;}));
+  await assertFails(write(operator,&quot;command&quot;,{...msg(a,1,&quot;ON&quot;),deviceId:&quot;LG002&quot;}));
+  await assertFails(write(operator,&quot;command&quot;,{...msg(a,1,&quot;ON&quot;),expiresAt:Date.now()-1000}));
+  await assertFails(write(operator,&quot;command&quot;,{...msg(a,1,&quot;ON&quot;),extra:1}));
+  await assertSucceeds(write(operator,&quot;command&quot;,msg(a,1,&quot;ON&quot;)));
+  await assertFails(write(operator,&quot;command&quot;,msg(b,2,&quot;OFF&quot;)));
+  await assertFails(write(operator,&quot;command&quot;,null));
+  const receipt={commandId:a,sequence:1,session,mode:&quot;TEST&quot;,requestedState:&quot;ON&quot;,appliedState:&quot;DISABLED&quot;,
+    result:&quot;TEST_RECEIVED&quot;,processedAt:Date.now(),acknowledgedAt:serverTimestamp()};
+  await assertFails(write(operator,&quot;acknowledgements/TEST/&quot;+a,receipt));
+  await assertFails(write(device,&quot;acknowledgements/LIVE/&quot;+a,receipt));
+  await assertSucceeds(write(device,&quot;acknowledgements/TEST/&quot;+a,receipt));
+  await assertSucceeds(write(device,&quot;acknowledgements/TEST/&quot;+a,receipt));
+  await assertFails(write(device,&quot;acknowledgements/TEST/&quot;+a,{...receipt,requestedState:&quot;OFF&quot;}));
+  await assertSucceeds(write(operator,&quot;command&quot;,msg(b,2,&quot;OFF&quot;)));
+  await assertSucceeds(write(operator,&quot;websiteTest&quot;,{commandId:a,deviceId:&quot;LG001&quot;,relay:&quot;RLY1&quot;,mode:&quot;WEB_ONLY&quot;,state:&quot;OFF&quot;,issuedAt:serverTimestamp()}));
+  await assertFails(set(ref(operator,&quot;relayStage1/LG002/RLY1/command&quot;),msg(a,1,&quot;ON&quot;)));
+  await assertSucceeds(get(ref(operator,base+&quot;/acknowledgements/TEST/&quot;+a)));
+  console.log(&quot;LG001 role, validation, duplicate, ownership and read checks passed in the RTDB emulator.&quot;);
+} finally { await env.cleanup(); }
+</pre></details>
+<script>
+for (const b of document.querySelectorAll("button")) b.addEventListener("click",async()=>{
+ const pre=b.nextElementSibling;
+ try {await navigator.clipboard.writeText(pre.textContent);b.textContent="Copied";}
+ catch {let r=document.createRange();r.selectNodeContents(pre);let s=window.getSelection();s.removeAllRanges();s.addRange(r);
+ b.textContent=document.execCommand("copy")?"Copied":"Source selected — press Ctrl+C";}
+});
+</script></body></html>

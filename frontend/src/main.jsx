@@ -13,6 +13,7 @@ import { AppProvider, useApp } from "./context";
 import { Loader } from "./components/UI";
 import Layout from "./components/Layout";
 import Auth from "./pages/Auth";
+import Gateway from "./pages/Gateway";
 import Dashboard from "./pages/Dashboard";
 import { LocationPage, DivisionPage, BulbsPage } from "./pages/Explore";
 import Analytics from "./pages/Analytics";
@@ -58,6 +59,7 @@ function App() {
               element={<BulbsPage />}
             />
             <Route path="analytics" element={<Analytics />} />
+            <Route path="gateways/LG001" element={<Gateway />} />
             <Route path="settings" element={<Settings />} />
             <Route element={<Protected admin />}>
               <Route path="admin" element={<Admin />} />

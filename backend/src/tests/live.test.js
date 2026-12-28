@@ -229,3 +229,55 @@ it("recovers a delayed ON event, pairs by gateway time and prices the interval o
     assert.ok(Number(row.total_cost) > 0);
   }
 });
+
+it("clips paired device energy at CT cutover, splits CT at IST midnight and preserves the separate device history", async () => {
+  const { Storage } = await import("../../../stage2/Backend/storage.mjs");
+  const { setStage2Storage } = await import("../services/stage2-store.js");
+  const { calibrate } = await import("../../../stage2/Backend/signal.mjs");
+  const midnight = Date.parse("2026-11-24T00:00:00+05:30");
+  const channel = {device:"LG001",relay:"RLY1",ct:"CT1",ratedWatts:40,tariff:8};
+  const name = "LG001/RLY1/CT1";
+  const store = new Storage(":memory:",()=>midnight+300000);
+  const query = date=>({from:date,to:date,division_id:division.id});
+  // This event pair straddles both the source handoff and local midnight.
+  for(const [seq,delta,status] of [[1,-120000,"ON"],[2,120000,"OFF"]]) {
+    fixture["s19c-acde1234-"+seq]={deviceId:"LG001",status,simulated:true,
+      timestamp:midnight+delta,eventTimestamp:midnight+delta, eventSequence:seq,
+      eventTimeKnown:true,sampleUptimeMs:delta+121000,previousStatus:status==="ON"?"OFF":"ON"};
+  }
+  await connect(connected);
+  const base = "/api/analytics/consumption";
+  const beforeCutover = (await admin.get(base).query(query("2026-11-24")).expect(200)).body;
+  assert.ok(Math.abs(beforeCutover.daily[0].units_consumed-40*120/3600000)<1e-10);
+  try {
+    const profile=calibrate([1,1.1,1],[19,18.7,19],null);
+    store.run("INSERT INTO profiles VALUES(?,?,?)",name,"profile",JSON.stringify(profile));
+    store.run("INSERT INTO active VALUES(?,?)",name,"profile");
+    store.run("INSERT INTO profile_changes VALUES(?,?,?)",name,midnight-200000,"profile");
+    const boot="00000001-bbbb2211";
+    for(const [seq,delta,amp] of [[1,-10000,28],[2,20000,1],[3,150000,1]]){
+      store.ingest(channel,{deviceId:"LG001",relayId:"RLY1",ctId:"CT1",bootId:boot,
+        sequence:seq,batchId:boot+"-"+seq.toString(16).padStart(8,"0"),timeKnown:true,
+        uptimeMs:delta+120000,output:"DISABLED",sampleRateHz:2000,adcBits:12,sampleCount:400,
+        timestamp:midnight+delta,samples:Array.from({length:400},(_,i)=>2048+Math.round(amp*Math.sin(Math.PI*i/20)))});
+    }
+    setStage2Storage(store);
+    for(const [day,seconds] of [["2026-11-23",120],["2026-11-24",20]]){
+      const body=(await admin.get(base).query(query(day)).expect(200)).body;
+      const expected = 40*seconds/3600000;
+      assert.ok(Math.abs(body.daily[0].units_consumed-expected)<1e-10, day+" daily energy");
+      assert.ok(Math.abs(body.summary.units_consumed-expected)<1e-10, day+" summary energy");
+      assert.equal(body.daily[0].total_cost,Math.round(expected*body.rate.unit_cost*100)/100);
+    }
+    const gap=(await admin.get(base).query(query("2026-11-25")).expect(200)).body;
+    assert.equal(gap.daily[0].units_consumed,null);
+    const list=(await admin.get(`/api/divisions/${division.id}/bulbs`).query({...query("2026-11-24"),search:"LG001"}).expect(200)).body;
+    assert.equal(list.data[0].reading.source,"CT");
+    assert.equal(list.data[0].reading.status,"OFF");
+    assert.equal(list.data[0].reading.amps,null);
+    const archive=(await admin.get(`/api/bulbs/${connected.id}/energy`).query(query("2026-11-24")).expect(200)).body;
+    assert.ok(archive.data.some(row=>row.reading.event?.sequence===2));
+  } finally {
+    setStage2Storage(null); store.close();
+  }
+});

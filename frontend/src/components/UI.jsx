@@ -397,7 +397,7 @@ export function RateEditor({ rate, onClose }) {
   );
 }
 export function RateBar({ rate }) {
-  const { user } = useApp();
+  const { user, config } = useApp();
   const [editing, setEditing] = useState(false);
   return (
     <>
@@ -420,7 +420,7 @@ export function RateBar({ rate }) {
             </button>
           )}
         </div>
-        <span className="rate-note">Costs use the current tariff</span>
+        <span className="rate-note">{config?.stage2_enabled ? "Energy and cost include CT estimates at the current tariff" : "Costs use the current tariff"}</span>
       </div>
       {editing && <RateEditor rate={rate} onClose={() => setEditing(false)} />}
     </>

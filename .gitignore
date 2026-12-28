@@ -7,3 +7,7 @@ frontend/dist/
 coverage/
 *.log
 .openai/
+*.sqlite*
+*service-account*.json
+*firebase-admin*.json
+.firebase/

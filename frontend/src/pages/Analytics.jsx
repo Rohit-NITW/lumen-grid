@@ -10,7 +10,7 @@ import {
 } from "../components/UI";
 import { TrendChart, StatusChart, ConsumptionBar } from "../components/Charts";
 export default function Analytics() {
-  const { range } = useApp(),
+  const { range, config } = useApp(),
     [location, setLocation] = useState(""),
     [division, setDivision] = useState("");
   const query = useQuery(
@@ -28,7 +28,7 @@ export default function Analytics() {
       <PageHeading
         eyebrow="MEASURE. UNDERSTAND. OPTIMIZE."
         title="Energy analytics"
-        subtitle="Consumption includes rated-power estimates for bulbs reporting ON/OFF status. Gateway events use verified ON-to-OFF pairs. Older readings use intervals up to 10 seconds."
+        subtitle={config?.stage2_enabled ? "Energy and cost include rated-power estimates from observed ON time. LG001 uses calibrated CT captures where available and earlier device reports for its prior history." : "Consumption includes rated-power estimates for bulbs reporting ON/OFF status. Gateway events use verified ON-to-OFF pairs. Older readings use intervals up to 10 seconds."}
       >
         <span className="analysis-badge">
           <ChartNoAxesCombined size={17} />

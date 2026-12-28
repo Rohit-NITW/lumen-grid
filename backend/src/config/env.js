@@ -5,7 +5,9 @@ const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../../..",
 );
-dotenv.config({ path: path.join(root, ".env"), quiet: true });
+if (process.env.STAGE2_LOCAL_REVIEW !== "true") {
+  dotenv.config({ path: path.join(root, ".env"), quiet: true });
+}
 export const config = {
   port: Number(process.env.PORT || 4000),
   databaseUrl:

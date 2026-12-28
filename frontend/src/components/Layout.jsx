@@ -43,6 +43,7 @@ export default function Layout() {
       icon: ChartNoAxesCombined,
     },
   ];
+  if (config?.stage2_enabled) nav.push({ path: "/gateways/LG001", label: "Gateway & CT", icon: Activity });
   const logout = async () => {
     try {
       await api.post("/auth/logout");
@@ -161,6 +162,7 @@ export default function Layout() {
               {admin
                 ? "Admin requests"
                 : location.pathname === "/inventory" ? "Manage inventory"
+                : location.pathname.startsWith("/gateways/") ? "Gateway & CT"
                 : location.pathname.includes("analytics")
                   ? "Energy analytics"
                   : location.pathname.includes("settings")
@@ -172,7 +174,7 @@ export default function Layout() {
             </span>
           </div>
           <div className="topbar-end">
-            {config?.demo && <span className="demo-tag">Sample data</span>}
+            {config?.stage2_local_review ? <span className="demo-tag">Local simulation</span> : config?.demo && <span className="demo-tag">Sample data</span>}
             <div className="profile-container">
               <button
                 className="profile-button"
@@ -227,17 +229,19 @@ export default function Layout() {
             </p>
             <h3>Consumption and cost</h3>
             <p>
-              Energy is the sum of measured increments within your selected
-              dates. Costs use the current tariff. Changing the tariff
-              recalculates displayed costs; it does not alter measured
-              consumption.
+              Device history shows meter readings when supplied. For bulbs that
+              report ON/OFF periods, the workspace estimates kWh from rated
+              watts and observed ON time. Overview and Energy analytics apply
+              the current tariff to consumption within your selected dates.
             </p>
+            {config?.stage2_enabled && <p>For LG001, calibrated CT captures supply the estimate from the first classified, timestamped capture onward. Earlier device history remains available in the bulb details.</p>}
             <h3>Controller updates</h3>
             <p>
-              Monitoring is read-only and refreshes every 30 seconds while the
-              page is visible. On/off states show the most recent controller
-              report. Last-reported timestamps help identify stale readings.
+              Overview, Energy analytics and the location pages refresh every
+              30 seconds while visible. Check the reported time beside a bulb
+              to see the age of its last reading.
             </p>
+            {config?.stage2_enabled && <p>Open Gateway &amp; CT for LG001 connectivity, waveforms and calibration. Gateway status refreshes every three seconds while visible. Assigned moderators can run TEST relay commands and collect calibration waveforms. Admins have read-only access.</p>}
             <h3>Account access</h3>
             <p>
               New registrations require moderator approval. Only

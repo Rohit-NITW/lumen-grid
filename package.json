@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "npm run build -w frontend",
+    "review": "bash scripts/review/start.sh",
     "start": "node scripts/start.mjs",
     "db:migrate": "npm run db:migrate -w backend",
     "db:seed": "npm run db:seed -w backend",
@@ -24,7 +25,7 @@
     "embedded-postgres": "17.6.0-beta.15"
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.13.0"
   },
   "overrides": {
     "sequelize": {

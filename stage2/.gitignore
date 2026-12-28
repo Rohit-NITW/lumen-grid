@@ -1,0 +1,10 @@
+**/node_modules/
+**/dist/
+*.log
+*.sqlite*
+*.bin
+.env
+.env.local
+*service-account*.json
+*firebase-admin*.json
+.firebase/

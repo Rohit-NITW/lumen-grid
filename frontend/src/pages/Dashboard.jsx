@@ -77,7 +77,7 @@ export function LocationCards({ locations = [] }) {
   );
 }
 export default function Dashboard({ locationsOnly = false }) {
-  const { range, refresh } = useApp(),
+  const { range, refresh, config } = useApp(),
     [search, setSearch] = useState("");
   const query = useQuery("/analytics/consumption", range, { poll: true });
   return (
@@ -91,6 +91,9 @@ export default function Dashboard({ locationsOnly = false }) {
             : "A clear view of your lighting network, all in one place."
         }
       >
+        {!locationsOnly && config?.stage2_enabled && (
+          <Link className="button secondary" to="/gateways/LG001"><Radio size={15} />Gateway &amp; CT</Link>
+        )}
         <Button variant="secondary" onClick={refresh}>
           <RefreshCw size={15} />
           Refresh

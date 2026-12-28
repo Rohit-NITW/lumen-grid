@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#113b35"><meta name="referrer" content="no-referrer">
+  <title>LG001 relay control · LumenGrid</title><link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header class="top"><div class="brand"><span aria-hidden="true" class="mark"></span>LumenGrid</div><span>Device control</span></header>
+<main>
+  <div class="title"><div><p class="context">Gateway LG001</p><h1>Relay control</h1></div>
+  <span id="network" class="pill" data-tone="neutral">Status unknown</span></div>
+  <section id="login" class="card"><h2>Operator sign-in</h2><p>Use the website account assigned to LG001.</p>
+    <form id="loginForm"><label>Email<input id="email" type="email" autocomplete="username" required></label>
+    <label>Password<input id="password" type="password" autocomplete="current-password" required></label><button id="signIn" disabled>Sign in</button></form>
+    <p id="loginStatus" role="status">Loading configuration…</p>
+  </section>
+  <section id="controls" class="card" hidden>
+    <div class="row"><div><p class="context">Output channel</p><h2>Relay 1</h2></div><span id="mode" class="pill">Mode unknown</span></div>
+    <div class="metric"><span>Last reported GPIO output</span><strong id="output">Unknown</strong><small>CT feedback is shown under Current monitoring.</small></div>
+    <div class="buttons"><button id="on" class="go" disabled>Turn ON</button><button id="off" class="stop" disabled>Turn OFF</button></div>
+    <p class="status" id="status" role="status" aria-live="polite">Waiting for Firebase…</p>
+    <dl><div><dt>Last requested state</dt><dd id="requested">—</dd></div><div><dt>Command ID</dt><dd id="commandId">—</dd></div>
+      <div><dt>Last matching response</dt><dd id="response">—</dd></div><div><dt>Last heartbeat</dt><dd id="heartbeat">—</dd></div>
+      <div><dt>Gateway session</dt><dd id="session">—</dd></div></dl>
+    <label class="check"><input type="checkbox" id="probe">Website-only write test</label><small>This writes to a separate test path. The gateway never reads it.</small>
+    <section id="calibration" aria-labelledby="ct-heading">
+      <div class="row"><div><p class="context">LG001 · RLY1 · CT1</p><h2 id="ct-heading">Current monitoring</h2></div></div>
+      <div class="ct-metrics">
+        <div><small>Detected load</small><strong id="loadState">—</strong></div>
+        <div><small>Calibrated current</small><strong id="current">—</strong><small id="currentDetail"></small></div>
+        <div><small>Waveform RMS</small><strong id="rms">—</strong></div>
+      </div>
+      <p id="measurement" class="context">Waiting for a reading</p>
+      <figure><figcaption>Latest raw waveform <small id="waveScale"></small></figcaption>
+        <canvas id="wave" width="640" height="134" aria-label="Raw ADC samples"></canvas></figure>
+      <figure><figcaption>Recent RMS history <small id="trendScale"></small></figcaption>
+        <canvas id="trend" width="640" height="96" aria-label="RMS over time"></canvas></figure>
+      <dl><div><dt>Estimated energy</dt><dd id="energy">—</dd></div>
+        <div><dt>Estimated cost</dt><dd id="cost">—</dd></div></dl>
+      <small>Estimates use rated watts and observed ON time. Gaps in coverage can reduce the total.</small>
+      <h3>Calibration</h3><p id="thresholds" class="context"></p>
+      <label>Measured reference current (A, optional)
+        <input id="reference" type="number" min="0" step="any" inputmode="decimal" placeholder="Enter the meter reading"></label>
+      <label>Switching method<select id="method"><option value="guided">Guided relay switching</option><option value="observed">CT-only · independently switched bench load</option>
+        <option value="automatic" disabled>Automatic switching (commissioned hardware only)</option></select></label>
+      <p id="instructions">Use the relay buttons above. Collect one stable OFF window, then one ON window. Repeat for three cycles.</p>
+      <div class="actions"><button data-action="start" disabled>Start calibration</button>
+        <button data-action="collect" disabled>Collect waveform</button>
+        <button data-action="stop" disabled>Stop calibration</button></div>
+      <p class="status"><output aria-live="polite">Connecting…</output></p>
+      <details id="captures" hidden><summary>Confirmed bench captures</summary><ol id="captureLog"></ol></details>
+      <label>Saved profile<select id="versions"></select></label>
+      <button data-action="restore" disabled>Restore selected profile</button>
+      <h3>Alerts</h3><ul id="alerts"></ul>
+      <h3>Reading history</h3><div class="scroll-table"><table><thead><tr>
+        <th>Recorded at</th><th>Detected load</th><th>Current (A)</th><th>RMS (counts)</th>
+      </tr></thead><tbody id="history"></tbody></table></div>
+      <div class="actions"><button data-action="older" disabled>Show earlier readings</button>
+        <button data-action="latest" disabled>Show latest</button><button data-action="export" disabled>Download history CSV</button></div>
+      <p id="ctError" role="alert"></p>
+    </section>
+    <div class="account"><span id="operator"></span><button id="signOut" class="link">Sign out</button></div>
+  </section>
+</main><script type="module" src="./script.js"></script>
+</body></html>

@@ -101,7 +101,7 @@ export function useQuery(url, params = {}, { poll = false } = {}) {
     const interval = poll
       ? setInterval(() => {
           if (!document.hidden) load();
-        }, 30000)
+        }, typeof poll === "number" ? poll : 30000)
       : null;
     return () => {
       active = false;

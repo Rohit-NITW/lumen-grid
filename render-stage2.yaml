@@ -1,0 +1,53 @@
+services:
+  - type: web
+    name: candela-stage2-staging
+    runtime: docker
+    region: singapore
+    plan: 0.5c-512mb
+    numInstances: 1
+    disk:
+      name: lg001-history
+      mountPath: /var/data
+      sizeGB: 1
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DEMO_MODE
+        value: "false"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: candela-stage2-staging-db
+          property: connectionString
+      - key: FIREBASE_DATABASE_URL
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: STAGE2_ENABLED
+        value: "true"
+      - key: STAGE2_STORE_PATH
+        value: /var/data/lg001.sqlite
+      - key: STAGE2_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: STAGE2_OPERATOR_UIDS
+        sync: false
+      - key: MODERATOR_EMAIL
+        value: moderator@candela.example
+      - key: MODERATOR_PASSWORD
+        sync: false
+      - key: ADMIN_EMAIL
+        value: admin@candela.example
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: INITIAL_UNIT_COST
+        value: "8.00"
+
+databases:
+  - name: candela-stage2-staging-db
+    region: singapore
+    plan: 0.1c-256mb
+    ipAllowList: []
